@@ -25,3 +25,9 @@
 视觉参考来自 webside-showmaker 随附的 [Claude 设计分析快照](https://github.com/VoltAgent/awesome-design-md/blob/3b605329240ce735b510037cca322f1831fdd7f8/design-md/claude/DESIGN.md)：取用暖纸张、衬线/无衬线分工与轻量边线。该资料主要描述品牌官网，不当成其应用内部规范；不使用其商标、字体资产、珊瑚主色或营销版式。
 
 交互参考 [Anki 学习流程](https://docs.ankiweb.net/studying.html)、[每日上限与学习步骤](https://docs.ankiweb.net/deck-options.html)、[Quizlet 主动学习](https://quizlet.com/features/how-quizlet-works)及 [SuperMemo 最小信息与语境原则](https://www.supermemo.com/en/blog/twenty-rules-of-formulating-knowledge)。采用主动回忆、到期优先、真实时间间隔、原书语境和明确反馈，不宣称某种产品“最好”，也不承诺特定记忆效果。
+
+## 扫描文献的精读排版
+
+- 标题随原文语义分级，同页长文的目录提供段落跳转。正文以可读行宽、衬线字体和一致行高为主，练习说明用浅底和左边线突出，连续题目用原序号和悬挂缩进。
+- 页眉、页脚和疑似扫描杂字可展开核对。段落级译文、原图和词卡出处沿用同一页的原有记录。阅读层级在字级调节和夜间模式下保持可辨。
+- 参考 webside-showmaker 的 [WIRED 长文设计分析快照](https://github.com/VoltAgent/awesome-design-md/blob/3b605329240ce735b510037cca322f1831fdd7f8/design-md/wired/DESIGN.md)。采用长文的字级对比和节奏，沿用 Scribe 的字体、配色和导航。

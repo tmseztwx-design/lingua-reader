@@ -4,6 +4,8 @@ import {readFile} from 'node:fs/promises';
 import {JSDOM} from 'jsdom';
 import {Script} from 'node:vm';
 import {localEntries,fingerprint} from '../src/sync-state.js';
+import {arrangeReadingPage} from '../src/document-layout.js';
+import {dictionaryEntry} from '../worker/dictionary.js';
 
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 // 页面里的 src/ 模块在测试中被内联成同作用域的普通脚本：去掉 import/export 关键字后按依赖顺序拼接。
@@ -131,32 +133,17 @@ test('imported documents render one fold flag per paragraph and keep every parag
   dom.window.close();
 });
 
-test('a page without generated translations is folded but asks the library to backfill it',async()=>{
-  const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
-  const dom=new JSDOM(html,{url:'https://scribe.test',runScripts:'outside-only'}),w=dom.window;
-  w.structuredClone=structuredClone;w.TextEncoder=TextEncoder;w.scrollTo=()=>{};
-  w.setTimeout=()=>0;w.setInterval=()=>0;w.fetch=()=>new Promise(()=>{});
-  const requests=[];
-  w.__scribeCloud={callFunction:async(name,body)=>{requests.push([name,body]);return {paragraphs:[{text:'Legacy paragraph.',translation:'旧文献译文。'}]};},library:{call:async()=>({sessions:[]}),sync:async()=>{}}};
-  const state={docs:[{id:'cloud-2',title:'Legacy paper',status:'reading',color:'new',pages:1,progress:0,lastPage:0,sourcePages:[{id:'cloud-legacy',order:1,name:'page-1.png',type:'image/png',url:'https://example.test/page-1.png',text:'Legacy paragraph.',sourceFileId:'22222222-2222-2222-2222-222222222222',pageIndex:0,cloud:true}]}],cards:[],deletedDocs:[],minutes:0,reviewed:0,filter:'all',tab:'all',kind:'all',activeDocId:'cloud-2',settings:{auto:true,timer:true,glossary:''}};
-  w.localStorage.setItem('scribe-local-v1',JSON.stringify(state));
-  w.localStorage.setItem('scribe-library-key','a'.repeat(64));
-  for(const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi))if(!/type=["']module["']|\bsrc=/.test(match[1]))w.eval(match[2]);
-  await tick();await tick();
-  assert.deepEqual(JSON.parse(JSON.stringify(requests)),[['scribe-study',{action:'translate',fileId:'22222222-2222-2222-2222-222222222222',libraryKey:'a'.repeat(64)}]]);
-  const paper=w.document.querySelector('#paper');
-  assert.equal(paper.querySelectorAll('[data-src-trans]').length,1,'backfilled paragraphs gain their fold flag');
-  assert.match(paper.textContent,/旧文献译文。/);
-  dom.window.close();
-});
-
 test('clicking an imported word collects a card with phonetic and contextual meaning',async()=>{
   const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
   const dom=new JSDOM(html,{url:'https://scribe.test',runScripts:'outside-only'}),w=dom.window;
   w.structuredClone=structuredClone;w.TextEncoder=TextEncoder;w.scrollTo=()=>{};
-  w.setTimeout=()=>0;w.setInterval=()=>0;w.fetch=()=>new Promise(()=>{});
+  let hover;
+  w.setTimeout=(callback,ms)=>{if(ms===240)hover=callback;return ms;};
+  w.clearTimeout=ms=>{if(ms===240)hover=null;};
+  w.setInterval=()=>0;w.fetch=()=>new Promise(()=>{});
   const requests=[];
-  w.__scribeCloud={callFunction:async(name,body)=>{requests.push([name,body]);return {words:[{word:'accumulate',phonetic:'/əˈkjuːmjəleɪt/',meaning:'积累；逐渐聚集'}]};},library:{call:async()=>({sessions:[]}),sync:async()=>{}}};
+  let finishLookup;
+  w.__scribeCloud={callFunction:async(name,body)=>{requests.push([name,body]);return new Promise(resolve=>{finishLookup=resolve;});},library:{call:async()=>({sessions:[]}),sync:async()=>{}}};
   const paragraph='Students inherit the culture of their classroom; they also accumulate symbolic capital.';
   const state={docs:[{id:'cloud-3',title:'Imported paper',status:'reading',color:'new',pages:1,progress:0,lastPage:0,sourcePages:[{id:'cloud-word',order:1,name:'page-1.png',type:'image/png',url:'https://example.test/page-1.png',text:paragraph,paragraphs:[{text:paragraph,translation:'学生继承课堂文化，同时也积累符号资本。'}],sourceFileId:'33333333-3333-3333-3333-333333333333',pageIndex:0,cloud:true}]}],cards:[],deletedDocs:[],minutes:0,reviewed:0,filter:'all',tab:'all',kind:'all',activeDocId:'cloud-3',settings:{auto:true,timer:true,glossary:''}};
   w.localStorage.setItem('scribe-local-v1',JSON.stringify(state));
@@ -165,16 +152,41 @@ test('clicking an imported word collects a card with phonetic and contextual mea
   await tick();await tick();
   const word=term=>[...w.document.querySelectorAll('#paper .word')].find(item=>item.textContent===term);
   const click=element=>element.dispatchEvent(new w.MouseEvent('click',{bubbles:true,cancelable:true}));
+  const pointer=(element,type)=>element.dispatchEvent(new w.MouseEvent(type,{bubbles:true}));
+  const preview=()=>w.document.querySelector('#readerWordPreview');
+  const highlighted=()=>w.document.querySelector('#captureTabPanel .card-located');
+  const collected=()=>JSON.parse(w.localStorage.getItem('scribe-local-v1')).cards;
+  const side=w.document.querySelector('.learn-side');
+  Object.defineProperties(side,{scrollHeight:{value:900},clientHeight:{value:200}});
+  const bounds=(top,bottom)=>({top,bottom,left:150,width:220});
+  w.HTMLElement.prototype.getBoundingClientRect=function(){
+    if(this===side)return bounds(60,260);
+    if(this.matches('.capture-card')){
+      const top=210+[...this.parentNode.querySelectorAll('.capture-card')].indexOf(this)*100-side.scrollTop;
+      return bounds(top,top+70);
+    }
+    return bounds(250,270);
+  };
   assert.ok(word('inherit')&&word('accumulate'),'the imported paragraph exposes clickable words');
-  // 词典里已有的词直接命中，不消耗额度。
+  pointer(word('inherit'),'pointerover');hover();
+  assert.match(preview().textContent,/继承/);
+  assert.equal(collected().length,0,'hovering alone does not collect the word');
+  pointer(word('inherit'),'pointerout');
+  assert.equal(preview().hidden,true);
   click(word('inherit'));await tick();await tick();
   assert.equal(requests.length,0,'a word already in the local dictionary is not sent to the cloud');
-  const collected=()=>JSON.parse(w.localStorage.getItem('scribe-local-v1')).cards;
+  assert.match(highlighted().textContent,/inherit/);
+  assert.equal(side.scrollTop,32,'only the right study panel scrolls to expose the card');
   assert.equal(collected()[0].phonetic,'/ɪnˈherɪt/');
   assert.equal(collected()[0].translation,'继承');
-  // 词典里没有的词才向云端查询，并写回音标与当前语境释义。
+  pointer(word('accumulate'),'pointerover');hover();
+  assert.match(preview().textContent,/正在查询释义/);
   click(word('accumulate'));await tick();await tick();
-  assert.equal(requests.length,1,'the dictionary is queried once for the unknown word');
+  assert.match(highlighted().textContent,/accumulate/);
+  assert.equal(side.scrollTop,132);
+  assert.equal(requests.length,1,'saving while a hover lookup is pending reuses its request');
+  finishLookup({words:[{word:'accumulate',phonetic:'/əˈkjuːmjəleɪt/',meaning:'积累；逐渐聚集'}]});
+  await tick();await tick();
   assert.equal(requests[0][0],'scribe-study');
   assert.equal(requests[0][1].action,'define');
   assert.deepEqual(JSON.parse(JSON.stringify(requests[0][1].words)),[{word:'accumulate',sentence:'Students inherit the culture of their classroom; they also accumulate symbolic capital.'}]);
@@ -184,6 +196,15 @@ test('clicking an imported word collects a card with phonetic and contextual mea
   const panel=w.document.querySelector('#captureTabPanel').textContent;
   assert.match(panel,/\/əˈkjuːmjəleɪt\//);
   assert.match(panel,/积累；逐渐聚集/);
+  assert.match(highlighted().textContent,/积累；逐渐聚集/,'the highlight survives a translation update');
+  pointer(word('accumulate'),'pointerover');hover();
+  assert.match(preview().textContent,/积累；逐渐聚集/);
+  side.scrollTop=300;
+  click(word('inherit'));
+  assert.equal(preview().hidden,true);
+  assert.match(highlighted().textContent,/inherit/);
+  assert.equal(side.scrollTop,138,'an existing word also scrolls into view');
+  assert.equal(collected().length,2,'clicking again locates the same card');
   dom.window.close();
 });
 
@@ -833,7 +854,7 @@ test('a word lookup that never answers times out with a retry hint',async()=>{
   await tick();await tick();
   const card=JSON.parse(w.localStorage.getItem('scribe-local-v1')).cards.find(item=>item.term==='accumulate');
   assert.ok(card,'点词先建卡');
-  assert.match(String(card.meaning),/查询超时/,'长时间没有响应要给出可重试的提示，而不是永远停在“正在查询”');
+  assert.match(String(card.lookupError),/查询超时/,'长时间没有响应要给出可重试的提示，而不是永远停在“正在查询”');
   assert.equal(card.lookupFailed,true);
   dom.window.close();
 });
@@ -1129,5 +1150,269 @@ test('renaming a book in place writes it back and carries it to the cloud librar
   const pushed=syncs.flat().filter(change=>change.kind==='doc'&&change.id==='d1');
   assert.ok(pushed.length,'重命名要进入待发变更');
   assert.equal(pushed[pushed.length-1].value.title,'重命名后的书','云端拿到的是新标题');
+  dom.window.close();
+});
+
+test('existing flat scans get an interactive exercise hierarchy while their source blocks remain intact',async()=>{
+  const paragraphs=[
+    {text:'ERPAREGSHE BMS RGEAZR'},
+    {text:'[ Exercise'},
+    {text:'For each set of statements below, decide whether it constitutes an argument.'},
+    {text:'1. Some people are good at English, and some are not.'},
+    {text:'In 1905, an American astronomer observed deviations in two orbits.',translation:'1905 年，一位美国天文学家观察到了两条轨道的偏差。'},
+    {text:'3. There are many opinions on this issue, but the retirement age should not be raised.'},
+    {text:'4. Another question includes multiple sentences.'},
+    {text:'§. Johnson stole the money because he needed the money to buy food.'},
+    {text:'6. A bird hatched from an egg.'},
+  ];
+  const doc=seedDoc('structured-scan','Scanned chapter');
+  doc.sourcePages=[{id:'scan-5',order:1,name:'scan.jpg',type:'image/jpeg',url:'/scan.jpg',paragraphs}];
+  const state={docs:[doc],activeDocId:doc.id,cards:[],deletedDocs:[],minutes:0,reviewed:0,filter:'all',tab:'all',kind:'all',settings:{}};
+  const {w,dom}=await freshPage(state,'');
+  w.__scribeArrangeReadingPage=arrangeReadingPage;
+  w.dispatchEvent(new w.Event('scribe-reader-open'));
+  const paper=w.document.querySelector('#paper .reading-flow');
+  assert.equal(paper.querySelector('h3').textContent,'Exercise');
+  assert.match(paper.querySelector('.src-instructions').textContent,/For each set/);
+  const items=[...paper.querySelectorAll('ol > li')];
+  assert.deepEqual(items.map(item=>item.value),[1,2,3,4,5,6]);
+  assert.equal(items[4].querySelector('.para').dataset.sourceParagraph,'8');
+  assert.equal(items[4].querySelector('.capture-word').textContent,'Johnson');
+  assert.match(items[1].querySelector('.src-trans').textContent,/1905 年/);
+  assert.match(paper.querySelector('details.src-marginalia').textContent,/ERPAREGSHE/);
+  assert.equal(paper.querySelector('details.src-marginalia').open,false);
+  assert.deepEqual(JSON.parse(w.localStorage.getItem('scribe-local-v1')).docs[0].sourcePages[0].paragraphs,paragraphs);
+  dom.window.close();
+});
+
+test('formal section levels, OCR typography and block kinds give different reading roles',()=>{
+  const paragraphs=[
+    {text:'CHAPTER 2'},
+    {text:'BASICS OF ARGUMENTS'},
+    {text:'In everyday reading, a claim often depends on a set of reasons that can be examined individually.'},
+    {text:'2.1.1 Identifying the premises'},
+    {text:'This paragraph explains how a reader can distinguish evidence from the conclusion of an argument.'},
+    {text:'A worked example',ocr:{scale:1.34}},
+    {text:'Some examples are long enough to clarify the difference between a premise and a conclusion.'},
+    {text:'Illustrations and context',kind:'heading',level:3},
+    {text:'These terms should be compared with those introduced in the source.'},
+  ];
+  const layout=arrangeReadingPage(paragraphs);
+  assert.deepEqual(layout.content.slice(0,3).map(block=>block.kind),['chapter-label','title','paragraph']);
+  assert.deepEqual(layout.headings.map(block=>block.level??null),[null,3,2,3]);
+});
+
+test('printed wraps rejoin screenshot fragments while preserving word anchors and stored translations',async()=>{
+  const paragraphs=[
+    {text:'Consider another example:'},
+    {text:'Before accepting a part-time job, I would suggest that you carefully consider'},
+    {text:'your course load. Will you have sufficient time to prepare for classes and tests, and'},
+    {text:'will the job take up too much of your energy?'},
+    {text:'This short passage lacks a conclusion and supporting reasons.'},
+    {text:"If you take this part-time job, you won't have sufficient time to prepare for classes and tests, and the job will drain your energy. So you shouldn't accept this",translation:'所以你不该接受这份'},
+    {text:'job.',translation:'工作。'},
+    {text:'In everyday life, we often use the word argument to refer to a dispute.'},
+  ];
+  const doc=seedDoc('wrapped-scan','Printed wraps');
+  doc.sourcePages=[{id:'scan-wrap',order:1,name:'scan.jpg',type:'image/jpeg',url:'/scan.jpg',paragraphs}];
+  const state={docs:[doc],activeDocId:doc.id,cards:[],deletedDocs:[],minutes:0,reviewed:0,filter:'all',tab:'all',kind:'all',settings:{}};
+  const {w,dom}=await freshPage(state,'');
+  w.__scribeArrangeReadingPage=arrangeReadingPage;
+  w.dispatchEvent(new w.Event('scribe-reader-open'));
+  const body=[...w.document.querySelectorAll('#paper .reading-flow p.para')];
+  assert.equal(body.length,5);
+  assert.match(body[1].textContent,/consider your course load/);
+  assert.match(body[1].textContent,/tests, and will the job/);
+  assert.match(body[3].textContent,/shouldn't accept this job\.$/);
+  const finalWord=body[3].querySelector('[data-source-paragraph="7"] .capture-word');
+  assert.equal(finalWord.textContent,'job');
+  finalWord.click();
+  const saved=JSON.parse(w.localStorage.getItem('scribe-local-v1'));
+  assert.equal(saved.cards.find(card=>card.term==='job')?.paragraphIndex,7);
+  assert.match(body[3].parentElement.querySelector('.src-trans').textContent,/所以你不该接受这份\s*工作。/);
+  assert.deepEqual(saved.docs[0].sourcePages[0].paragraphs,paragraphs);
+  await tick();
+  dom.window.close();
+});
+
+test('wrapped-line repair honors OCR columns, real paragraph endings and semantic boundaries',()=>{
+  const blocks=[
+    {text:'Continue with the',ocr:{box:[100,120,570,145],lineHeight:24}},
+    {text:'Johnson account before reading the conclusion.',ocr:{box:[101,151,570,174],lineHeight:24}},
+    {text:'In a different example, the first line ends here.'},
+    {text:'another paragraph begins with incorrectly lowercased text.'},
+    {text:'The last words in the left column',ocr:{box:[100,800,570,822],lineHeight:24}},
+    {text:'begin the right column separately.',ocr:{box:[650,120,1000,144],lineHeight:24}},
+    {text:'1. Review the example and consider the evidence'},
+    {text:'2. Write down the conclusion.'},
+    {text:'Analysis of the claims',kind:'heading'},
+    {text:'the first line of the next section begins here.'},
+  ];
+  const {content}=arrangeReadingPage(blocks);
+  assert.match(content[0].text,/with the Johnson account/);
+  assert.equal(content[1].text,blocks[2].text);
+  assert.equal(content[2].text,blocks[3].text);
+  assert.equal(content[3].text,blocks[4].text);
+  assert.equal(content[4].text,blocks[5].text);
+  assert.deepEqual(content[5].items.map(item=>item.number),[1,2]);
+  assert.equal(content[6].kind,'heading');
+  assert.equal(content[7].text,blocks[9].text);
+});
+
+
+test('old failed word cards heal on opening without requiring the words to be clicked again',async()=>{
+  const terms=['Johnson','afraid','obvious'];
+  const doc=seedDoc('word-repair','Vocabulary repair');
+  doc.sourcePages=[{id:'word-page',order:1,name:'scan.jpg',type:'image/jpeg',url:'/scan.jpg',paragraphs:[{text:'Johnson was afraid of the obvious result.'}]}];
+  const cards=terms.map((term,index)=>({id:'broken-'+index,type:'word',term,documentId:doc.id,documentTitle:doc.title,context:'Johnson was afraid of the obvious result.',meaning:'站点暂时无法连接 AI 服务。可先恢复英文正文，再检查 AI 连接。',lookupFailed:true}));
+  const state={docs:[doc],activeDocId:doc.id,cards,deletedDocs:[],minutes:0,reviewed:0,filter:'all',tab:'all',kind:'all',settings:{}};
+  const {w,dom}=await freshPage(state,'a'.repeat(64));
+  const calls=[];
+  w.__scribeCloud={callFunction:async(name,body)=>{
+    if(name==='scribe-study'&&body.action==='define'){
+      calls.push(body.words.map(item=>item.word));
+      return {words:await Promise.all(body.words.map(item=>dictionaryEntry(item.word)))};
+    }
+    return {files:[]};
+  },library:{sync:async()=>{}}};
+  w.dispatchEvent(new w.Event('scribe-cloud-updated'));
+  for(let attempt=0;attempt<50;attempt++){
+    if(JSON.parse(w.localStorage.getItem('scribe-local-v1')).cards.every(card=>card.translation))break;
+    await new Promise(resolve=>setTimeout(resolve,10));
+  }
+  const saved=JSON.parse(w.localStorage.getItem('scribe-local-v1')).cards;
+  assert.deepEqual([...new Set(calls.flat())].sort(),terms.slice().sort());
+  assert.ok(saved.every(card=>card.phonetic&&card.translation&&card.definitionSource==='dictionary'&&!card.lookupFailed));
+  const panel=w.document.querySelector('#captureTabPanel');
+  assert.match(panel.textContent,/约翰逊/);
+  assert.match(panel.textContent,/害怕/);
+  assert.match(panel.textContent,/明显/);
+  assert.ok(!panel.textContent.includes('无法连接 AI'));
+  await tick();
+  dom.window.close();
+});
+
+test('scan borders disappear while exercise order, source anchors and legitimate symbols survive',()=>{
+  const paragraphs=[
+    {text:'1. Nobody came out the front door except the delivery man; therefore the murderer left by the back door.',translation:'第一题。'},
+    {text:'2. Plastic surgery is bad because it is unnatural.',translation:'第二题。'},
+    {text:'| 1 3. There is nothing wrong with talking on a mobile phone during lectures. Other students | do it all the time. |',translation:'第三题。'},
+    {text:']'}, {text:'|'},
+    {text:"4. The defendant should not be sent to prison because she is a good person at heart.",translation:'第四题。'},
+    {text:'8. We should be allowed to laugh out loud whenever we want.',translation:'第五题。'},
+    {text:'6. Sanya is warm all year round and has beautiful beaches.',translation:'第六题。'},
+    {text:'The absolute value |x| is nonnegative. The probability P(A | B) is conditional.'},
+    {kind:'table',text:'A | B\n1 | 2'}
+  ];
+  const {content}=arrangeReadingPage(paragraphs);
+  const items=content.find(block=>block.kind==='list-group').items;
+  assert.deepEqual(items.map(item=>item.number),[1,2,3,4,5,6]);
+  assert.equal(items[2].sourceIndex,2);assert.equal(items[3].sourceIndex,5);
+  assert.ok(items.every(item=>item.translation));
+  assert.ok(!items[2].text.includes('|'));
+  assert.equal(items[4].originalNumber,8);
+  assert.equal(content.length,3,'decoration must not create empty paragraph gaps');
+  assert.match(content[1].text,/\|x\|/);
+  assert.match(content[1].text,/P\(A \| B\)/);
+  assert.equal(content[2].text,'A | B\n1 | 2');
+});
+
+test('repeated OCR bullet letters are rendered as question bullets, preserving actual text',()=>{
+  const {content}=arrangeReadingPage([
+    {text:'Consider the following questions:'},
+    {text:'e In everyday life, does the audience have prior knowledge?'},
+    {text:'eo In academic contexts, is the audience an expert?'},
+    {text:'e Does the audience agree with the assumption?'}
+  ]);
+  const list=content.find(block=>block.kind==='list-group');
+  assert.equal(list.listType,'bullet');
+  assert.deepEqual(list.items.map(item=>item.text),[
+    'In everyday life, does the audience have prior knowledge?',
+    'In academic contexts, is the audience an expert?',
+    'Does the audience agree with the assumption?'
+  ]);
+});
+
+test('reader waits for the whole Sites book and uses saved translations without translating on open',async()=>{
+  const page={id:'p1',order:1,name:'page.jpg',type:'image/jpeg',url:'/page.jpg',urlAt:Date.now(),ocrStage:'bilingual',ocrStatus:'complete',layoutVersion:3,paragraphs:[{text:'Dogs are mammals.',translation:'狗是哺乳动物。'}]};
+  const second={...page,id:'p2',order:2,ocrStage:'translate',ocrStatus:'pending',paragraphs:[{text:'Another paragraph.',translation:'',translationChecked:true}]};
+  const book={...seedDoc('bi-book','Bilingual import'),cloudSessionId:'session',processingState:'processing',pages:2,lastPage:0,sourcePages:[page,second]};
+  const state={docs:[book],activeDocId:book.id,cards:[],settings:{}};
+  const {w,dom}=await freshPage(state,'');
+  const requests=[];
+  w.__scribeCloud={provider:'sites',account:{token:()=> 'fixture'},callFunction:async(name,body)=>requests.push([name,body])};
+  w.document.querySelector('.nav button[data-view="reader"]').click();
+  w.document.querySelector('[data-mode="bi"]').click();
+  w.dispatchEvent(new w.Event('scribe-reader-open'));
+  assert.match(w.document.querySelector('[data-bilingual-progress]').textContent,/1 \/ 2/);
+  assert.equal(w.document.querySelector('#paper .reading-flow'),null);
+  assert.equal(w.document.querySelector('#paper .capture-word'),null);
+  assert.deepEqual(requests,[]);
+  book.processingState='ready';
+  second.ocrStage='bilingual';second.ocrStatus='complete';second.paragraphs[0].translation='另一个段落。';
+  w.localStorage.setItem('scribe-local-v1',JSON.stringify(state));
+  w.dispatchEvent(new w.Event('scribe-cloud-pages-updated'));
+  const paper=w.document.querySelector('#paper');
+  assert.match(paper.querySelector('.src-trans').textContent,/狗是哺乳动物/);
+  assert.equal(paper.classList.contains('mode-bi'),true);
+  assert.equal(w.getComputedStyle(paper.querySelector('.src-trans')).display,'block');
+  paper.querySelector('[data-source-next]').click();
+  assert.match(paper.querySelector('.src-trans').textContent,/另一个段落/);
+  assert.deepEqual(requests,[]);
+  dom.window.close();
+});
+
+test('semantic reading renders source panels, accessible table, diagram relations and endnotes with working word capture',async()=>{
+  const doc=seedDoc('semantic','Chapter reader');
+  const diagram={nodes:[{id:'a',text:'Evidence'},{id:'b',text:'Conclusion'}],edges:[{from:'a',to:'b',label:'supports'}]};
+  const paragraphs=[
+    {kind:'title',titleRole:'opening',text:'CHAPTER TWO',translation:'第二章'},
+    {kind:'title',titleRole:'opening',text:'BASICS OF ARGUMENTS',translation:'论证基础'},
+    {kind:'heading',level:1,text:'Definition of arguments',groupId:'one',boxRole:'definition',translation:'论证的定义'},
+    {kind:'paragraph',text:'An argument supports a claim.',groupId:'one',boxRole:'definition',translation:'论证支持主张。'},
+    {kind:'footnote',text:'1. Logic notes.',translation:'逻辑注释。'},
+    {kind:'table',text:'Term\tMeaning\nClaim\t',headerRows:1,translation:'术语与含义'},
+    {kind:'diagram',text:'Evidence supports Conclusion',diagram,translation:'证据支持结论'},
+    {kind:'figure',text:'Figure 1. Original chart.',translation:'原图表'},
+  ];
+  doc.sourcePages=[{id:'p',order:1,name:'scan.jpg',type:'image/jpeg',url:'/scan.jpg',paragraphs}];
+  const state={docs:[doc],activeDocId:doc.id,cards:[],deletedDocs:[],settings:{}};
+  const {w,dom}=await freshPage(state,'');
+  w.__scribeArrangeReadingPage=arrangeReadingPage;w.dispatchEvent(new w.Event('scribe-reader-open'));
+  const flow=w.document.querySelector('#paper .reading-flow');
+  assert.equal(flow.querySelectorAll('.src-box-definition').length,1);
+  assert.equal(flow.querySelectorAll('th[scope="col"]').length,2);
+  assert.equal(flow.querySelector('tbody tr:last-child td:last-child').textContent,'');
+  assert.equal(flow.querySelectorAll('.src-graph-relations li').length,1);
+  assert.match(flow.querySelector('.src-graph-link').textContent,/supports/);
+  assert.equal(flow.querySelector('.src-notes .para').dataset.sourceParagraph,'5');
+  assert.equal(flow.querySelector('.src-notes').previousElementSibling.classList.contains('src-figure'),true);
+  flow.querySelector('.src-graph-node .capture-word').click();await tick();
+  assert.ok(JSON.parse(w.localStorage.getItem('scribe-local-v1')).cards.some(card=>card.term==='Evidence'));
+  let scrolled=false;w.document.querySelector('.source-original').scrollIntoView=()=>{scrolled=true;};
+  flow.querySelector('[data-view-source-figure]').click();
+  assert.equal(w.document.querySelector('.source-original').open,true);assert.equal(scrolled,true);
+  assert.equal(flow.querySelectorAll('[id]').length,new Set([...flow.querySelectorAll('[id]')].map(n=>n.id)).size);
+  dom.window.close();
+});
+
+test('reformatting a ready book is explicit and preserves current study state',async()=>{
+  const doc=seedDoc('auto-layout','Old reading book');doc.cloudSessionId='session-layout';doc.processingState='ready';doc.pages=1;
+  doc.sourcePages=[{id:'old-page',sourceFileId:'old-file',order:1,name:'scan.jpg',type:'image/jpeg',url:'/scan.jpg',urlAt:Date.now(),layoutVersion:2,ocrStage:'bilingual',ocrStatus:'complete',paragraphs:[{text:'() Definition of arguments',translation:'论证的定义'}]}];
+  const state={docs:[doc],activeDocId:doc.id,cards:[{id:'existing',term:'claim',type:'word',documentId:doc.id}],deletedDocs:[],settings:{},minutes:27};
+  const {w,dom}=await freshPage(state,'');const calls=[];let synced=0;
+  w.__scribeArrangeReadingPage=arrangeReadingPage;
+  w.__scribeCloud={provider:'sites',account:{token:()=> 'fixture-token'},library:{sync:async()=>{synced++;}},callFunction:async(name,body)=>{calls.push(body);return {queued:1,nextCursor:null};}};
+  w.dispatchEvent(new w.Event('scribe-reader-open'));await tick();await tick();
+  w.dispatchEvent(new w.Event('scribe-reader-open'));await tick();
+  assert.equal(calls.filter(c=>c.action==='reformatBook').length,0);
+  w.document.querySelector('[data-reformat-book]').click();await tick();await tick();
+  assert.equal(calls.filter(c=>c.action==='reformatBook').length,1);
+  assert.equal(synced,1);
+  const saved=JSON.parse(w.localStorage.getItem('scribe-local-v1'));
+  assert.equal(saved.docs[0].sourcePages[0].layoutVersion,2,'requested is not completed');
+  assert.equal(saved.cards[0].id,'existing');assert.equal(saved.minutes,27);
+  assert.equal(w.document.querySelector('.reading-flow h3').textContent,'Definition of arguments');
+  assert.match(w.document.querySelector('#paper').textContent,/尚未完成原图结构核验/);
   dom.window.close();
 });

@@ -60,6 +60,43 @@ export async function clearDraft(scope, items, sources = []) {
   await transaction('drafts', 'readwrite', store => store.delete(scope));
 }
 
+// A confirmed cloud batch can release its local payload. The session check
+// prevents a slow tab from deleting a newer selection saved under the same scope.
+export async function releaseSubmittedDraft(scope, session, items, sources = []) {
+  const db = await open();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(['drafts', 'blobs'], 'readwrite');
+    const drafts = tx.objectStore('drafts'), blobs = tx.objectStore('blobs');
+    const request = drafts.get(scope);
+    request.onsuccess = () => {
+      const current = request.result;
+      const saved = current?.cloudSession;
+      const sameSession = session.sessionId
+        ? saved?.sessionId === session.sessionId
+        : Boolean(session.token && saved?.token === session.token);
+      if (current && !sameSession) return;
+      for (const item of [...items, ...sources, ...(current?.items || []), ...(current?.sources || [])]) {
+        if (item.blobKey) blobs.delete(item.blobKey);
+      }
+      drafts.delete(scope);
+    };
+    tx.oncomplete = resolve;
+    tx.onabort = tx.onerror = () => reject(new Error('本机队列清理失败，书库中的原件可继续处理。'));
+  });
+}
+
+async function readingImage(file){
+  if(typeof createImageBitmap!=='function')throw new Error(`${file.name} 较大；当前浏览器无法优化阅读图，请先导出为较小的 JPEG。原文件未上传或删除。`);
+  const bitmap=await createImageBitmap(file,{imageOrientation:'from-image'});
+  try{
+    const ratio=Math.min(1,3600/Math.max(bitmap.width,bitmap.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bitmap.width*ratio));canvas.height=Math.max(1,Math.round(bitmap.height*ratio));
+    const context=canvas.getContext('2d');context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);context.drawImage(bitmap,0,0,canvas.width,canvas.height);
+    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.94));
+    if(!blob||blob.size>8*1024**2)throw new Error(`${file.name} 无法在保留清晰度的同时适配识别，请先分成较小的页面。`);
+    return new File([blob],file.name.replace(/\.[^.]+$/,'').slice(0,130)+'-阅读页.jpg',{type:'image/jpeg',lastModified:file.lastModified});
+  }finally{bitmap.close();}
+}
+
 // All-or-nothing selection: a PDF failure or quota error never silently skips pages.
 export async function prepareSelection(files, {existing = 0, onProgress, explode} = {}) {
   const items = [], sources = [];
@@ -74,7 +111,12 @@ export async function prepareSelection(files, {existing = 0, onProgress, explode
       if(/\.(heic|heif)$/i.test(file.name))throw new Error(`${file.name} 是 HEIC 原图，云端暂不能识别；请从相册分享为 JPEG，或使用拍照上传。未提交本次选择。`);
       if (!pdf) {
         if (file.size > MAX_OBJECT_BYTES) throw new Error(`${file.name} 超过当前云存储的 50 MB 单文件上限，请先拆分。`);
-        items.push(await stageFile(file));
+        if(/\.(jpe?g|png)$/i.test(file.name)&&file.size>6*1024**2){
+          // Keep exact full-resolution bytes separately; only the OCR/reader copy
+          // is resized, so a large phone photo cannot exceed Worker memory limits.
+          const sourceId=id(),original=await stageFile(file);sources.push({...original,sourceId,originalName:file.name,originalSize:file.size,part:0,parts:1});
+          const page=await readingImage(file);items.push({...await stageFile(page),sourceId,source:file.name});
+        }else items.push(await stageFile(file));
       } else {
         // Keep the exact original PDF, split only for transport (not lossy recompression).
         const sourceId = id(), count = Math.ceil(file.size / SOURCE_PART_BYTES);

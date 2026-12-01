@@ -1,6 +1,10 @@
 # Scribe · 英语专著精读学习平台
 
-Scribe 支持文献导入、按原页顺序的互动精读、词汇/短语/句子收藏、复习和阅读记录。本仓库合并了 Enter Pro 的云端书库与后台识别，以及 Kimi 的可选 Linux/Docker 本地服务。
+本版本迁入 **ChatGPT Sites**，保留阅读、词汇/短语/句子收藏、按书籍隔离生词、全局间隔复习、管理员配号、手机扫码/拍照/电脑上传和最近删除。后端使用 Cloudflare Worker + D1 + 私有 R2，AI 直接调用 OpenAI，活动页面不再连接 Enter。
+
+原代码、历史 SQL 和 Node/Python OCR 仍保留供回滚与回归；旧服务的数据不会仅凭发布新代码自动复制。完整架构、首次管理员密码设置、旧资料迁移和真实能力边界见 [Sites 迁移说明](docs/sites-migration.md)。
+
+## 历史 Enter / Kimi 版本说明（非当前生产部署）
 
 ## 推荐方式：Enter 云端
 

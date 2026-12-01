@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { defineConfig, type PluginOption } from "vite";
-import { enterDevPlugin, enterProdPlugin } from "vite-plugin-enter-dev";
+
 
 // Enter 平台约定：`pnpm dev` 启动 Vite 开发服务器（端口 8080），预览与可视化编辑依赖它。
 // 两个入口：主应用 index.html 与手机上传页 mobile.html（局域网通道需要本机服务在构建产物里注入 token）。
@@ -67,10 +67,37 @@ function pdfjsAssetsPlugin(): PluginOption {
   };
 }
 
+const OCR_ASSETS = new Map([
+  ["worker.min.js", "tesseract.js/dist/worker.min.js"],
+  ["tesseract-core-lstm.wasm.js", "tesseract.js-core/tesseract-core-lstm.wasm.js"],
+  ["eng.traineddata.gz", "@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz"],
+  ["LICENSE", "tesseract.js/LICENSE.md"],
+]);
+function ocrAssetsPlugin(): PluginOption {
+  const source = (name: string) => path.join(__dirname, "node_modules", name);
+  return {
+    name: "scribe-ocr-assets",
+    configureServer(server) {
+      server.middlewares.use("/ocr", (req, res, next) => {
+        const name = (req.url || "").split("?")[0].slice(1);
+        const file = OCR_ASSETS.get(name);
+        if (!file) return next();
+        res.setHeader("Content-Type", name.endsWith(".js") ? "text/javascript" : "application/octet-stream");
+        fs.createReadStream(source(file)).pipe(res);
+      });
+    },
+    generateBundle() {
+      for (const [name, file] of OCR_ASSETS) {
+        this.emitFile({type:"asset",fileName:"ocr/"+name,source:fs.readFileSync(source(file))});
+      }
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
-  const plugins: PluginOption[] = [...enterProdPlugin(), pdfjsAssetsPlugin()];
+  const plugins: PluginOption[] = [pdfjsAssetsPlugin(),ocrAssetsPlugin()];
   if (mode === "development") {
-    plugins.push(...enterDevPlugin(), lanBasePlugin());
+    plugins.push(lanBasePlugin());
   }
   return {
     server: {

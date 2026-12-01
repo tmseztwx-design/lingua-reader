@@ -72,6 +72,7 @@ async function checkedFetch(url, options) {
 // Reconcile HEAD after a dropped PATCH response, rather than sending the same bytes twice.
 export async function transferSigned(signed, file, onProgress, checkpoint = {}) {
   if (signed.alreadyUploaded) { onProgress?.(100); return; }
+  if(signed.protocol==='scribe-r2-multipart-v1')return transferR2(signed,file,onProgress,checkpoint);
   if (!signed.resumableUrl || !signed.uploadToken || file.size < CHUNK) {
     await retry(() => xhrTransfer('PUT', signed.uploadUrl, file, {'Content-Type': file.type || 'application/octet-stream'}, onProgress));
     return;
@@ -116,6 +117,25 @@ export async function transferSigned(signed, file, onProgress, checkpoint = {}) 
       offset = next;
     }
     onProgress?.(100);
+  });
+}
+
+async function transferR2(signed,file,onProgress,checkpoint){
+  const base=new URL(signed.uploadUrl,location.origin);
+  if(base.origin!==location.origin||!base.pathname.startsWith('/api/uploads/'))throw new Error('上传地址不属于当前站点。');
+  const endpoint=(action,part)=>{const url=new URL(base);if(action)url.searchParams.set('action',action);if(part)url.searchParams.set('part',part);return url.href;};
+  await retry(async()=>{
+    const status=await (await checkedFetch(endpoint(),{method:'GET'})).json();if(status.complete){onProgress?.(100);return;}
+    const started=await (await checkedFetch(endpoint('start'),{method:'POST'})).json();if(started.complete){onProgress?.(100);return;}
+    const partBytes=started.partBytes;if(!Number.isSafeInteger(partBytes)||partBytes<1024**2||partBytes>16*1024**2)throw new Error('服务器分片设置异常。');
+    const known=new Map((status.parts||[]).map(part=>[part.number,part]));let sent=0;
+    for(let number=1,offset=0;offset<file.size;number++,offset+=partBytes){
+      const piece=file.slice(offset,offset+partBytes),bytes=await piece.arrayBuffer(),digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
+      const prior=known.get(number);if(prior&&(prior.size!==piece.size||prior.digest!==digest))throw Object.assign(new Error('暂存分片与所选文件不同，请重新建立批次。'),{status:409});
+      if(!prior)await xhrTransfer('PUT',endpoint('',number),piece,{'Content-Type':'application/octet-stream','x-content-sha256':digest},percent=>onProgress?.(Math.min(99,Math.floor((sent+piece.size*percent/100)/file.size*100))));
+      sent+=piece.size;onProgress?.(Math.min(99,Math.floor(sent/file.size*100)));await checkpoint.save?.('');
+    }
+    await checkedFetch(endpoint('complete'),{method:'POST'});onProgress?.(100);
   });
 }
 

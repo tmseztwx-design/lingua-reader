@@ -1,3 +1,4 @@
+import {installAISettingsPanel} from './ai-settings-panel.js';
 import {requireAccount,escapeAccount as esc} from './account-access.js';
 
 export async function installAccountConsole(cloud){
@@ -7,6 +8,9 @@ export async function installAccountConsole(cloud){
   const root=document.createElement('main');root.id='accountConsole';root.className='account-console';
   root.innerHTML=`<header><a class="account-brand" href="/">S<span>Scribe<small>ACCOUNT CONSOLE</small></span></a><div><a class="account-link" href="/">进入学习空间</a> <button class="account-secondary" id="consoleLogout">退出控制台</button></div></header><h1>账号与访问权限</h1><p class="account-muted">${esc(user.displayName||user.username)} · 最高管理员。由你创建账号，网站不开放自行注册。</p><div class="account-summary" id="accountSummary"></div><div id="consoleStatus" class="account-status" role="status" aria-live="polite"></div><section id="accountCredentials" class="account-credentials" hidden></section><div class="account-console-grid"><section class="account-panel"><h2>创建可用账号</h2><p class="account-admin-note">每个账号分配独立书库。密码只在创建或重置成功后显示一次。</p><form id="createAccountForm"><label for="newUsername">账号</label><input id="newUsername" required pattern="[a-zA-Z0-9][a-zA-Z0-9_.-]{2,31}" minlength="3" maxlength="32" autocomplete="off" placeholder="例如 reader001"><label for="newDisplayName">显示名称</label><input id="newDisplayName" maxlength="80" autocomplete="off" placeholder="用于学习界面显示"><label for="newPassword">密码（留空自动生成）</label><input id="newPassword" type="password" minlength="12" maxlength="72" autocomplete="new-password" placeholder="系统可生成强随机密码"><label class="account-check"><input id="bindLegacyLibrary" type="checkbox">绑定已有旧版云端书库</label><div id="legacyLibraryField" hidden><label for="legacyLibraryKey">旧书库同步码</label><input id="legacyLibraryKey" type="password" autocomplete="off" maxlength="64"><p class="account-admin-note">仅用于首次迁移，不能重复分配。原文献、卡片和进度原地保留。</p></div><button class="account-primary" id="createAccount" type="submit" style="margin-top:20px;width:100%">创建账号并生成凭据</button></form></section><section class="account-panel"><h2>用户账号</h2><label for="filterAccounts">搜索账号或名称</label><input id="filterAccounts" type="search" placeholder="输入账号或名称"><div id="accountRows"></div><button class="account-secondary" id="reloadAccounts">刷新列表</button><section class="account-audit"><h2>最近管理操作</h2><ul id="accountAudit"></ul></section></section></div>`;
   document.body.append(root);
+  if(cloud.provider==='sites')installAISettingsPanel(cloud,root);
+  const legacy=root.querySelector('#bindLegacyLibrary');legacy.disabled=true;
+  legacy.closest('label').append('（Sites 迁移请导入备份，旧同步码已停用）');
   const $=id=>root.querySelector('#'+id),call=(action,body={})=>cloud.callFunction('scribe-accounts',{action,...body});
   let accounts=[],busy=false,credentials=null;
   const say=(text,error=false)=>{$('consoleStatus').textContent=text;$('consoleStatus').dataset.error=String(error);};
@@ -39,7 +43,8 @@ export async function installAccountConsole(cloud){
       $('createAccountForm').reset();$('legacyLibraryField').hidden=true;showCredentials(result.credentials);await load();say('账号已可用于登录。');
     }catch(error){say(error.message,true);}finally{busy=false;$('createAccount').disabled=false;}
   };
-  $('consoleLogout').onclick=async()=>{showCredentials(null);await cloud.account.logout().catch(()=>{});location.reload();};
+  $('consoleLogout').onclick=async()=>{showCredentials(null);$('consoleLogout').disabled=true;try{await cloud.account.logout();location.reload();}catch(error){say('退出未完成，请重试。'+error.message,true);$('consoleLogout').disabled=false;}};
+  setInterval(()=>{if(!document.hidden)cloud.account.me().catch(()=>{});},60000);
   window.addEventListener('scribe-account-expired',()=>{showCredentials(null);cloud.account.clear();location.reload();},{once:true});
   try{await load();}catch(error){say(error.message,true);}
   return {reload:load};

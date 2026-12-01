@@ -1,7 +1,13 @@
 .DS_Store
 *.log
-node_modules/
+node_modules
 __pycache__/
 uploads/
 dist/
 .enter/export/
+.env*
+!.env.example
+.dev.vars*
+.wrangler/
+.sites-runtime/
+outputs/
