@@ -1,0 +1,18 @@
+<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Scribe · 旧版资料备份</title>
+<style>body{margin:0;background:#f5f6fa;color:#19253e;font:16px/1.75 system-ui,sans-serif}main{max-width:740px;margin:9vh auto;padding:32px;background:#fff;border:1px solid #dfe5ef;border-radius:20px}h1{font-size:30px}button,select{font:inherit;padding:12px 16px;border-radius:10px;border:1px solid #dfe5ef}button{background:#19253e;color:white;cursor:pointer}small,p{color:#62718d}#status{white-space:pre-wrap}select{width:100%;margin:12px 0 20px}a{color:#506cc5}</style>
+<main><small>SCRIBE · 数据迁移</small><h1>保留旧版的阅读与学习记录</h1><p>此页面只读取当前网址下浏览器保存的 Scribe 学习数据，不修改、不清空原空间，也不会把密码或登录凭据放进备份。请在旧版使用过的同一浏览器、同一网址打开。</p><label for="workspace">选择旧学习空间</label><select id="workspace" disabled><option>正在查找…</option></select><button id="export" disabled>下载这份学习数据备份</button><p id="status" role="status"></p><p>备份包含已保存的正文、译文、词卡、阅读进度和复习计划。旧云端原图及临时链接不等于原件备份；如原图只存在旧云端，请保留旧服务或单独下载原件。新站登录后，在“设置 → 从备份文件恢复”中导入。</p><a href="/">返回网站</a></main>
+<script>
+(async()=>{
+const selector=document.querySelector('#workspace'),button=document.querySelector('#export'),status=document.querySelector('#status'),states=[];
+function add(key,value){try{const state=typeof value==='string'?JSON.parse(value):value;if(!state||(!Array.isArray(state.docs)&&!Array.isArray(state.cards)))return;states.push({key,state});}catch{}}
+for(let i=0;i<localStorage.length;i++){const key=localStorage.key(i);if(key==='scribe-local-v1'||/^account:.*:scribe-local-v1$/.test(key))add('浏览器存储 · '+key,localStorage.getItem(key));}
+try{
+ const database=await new Promise((resolve,reject)=>{const r=indexedDB.open('scribe-vault');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+ if(database.objectStoreNames.contains('kv'))await new Promise((resolve,reject)=>{const transaction=database.transaction('kv','readonly'),request=transaction.objectStore('kv').openCursor();request.onsuccess=()=>{const cursor=request.result;if(!cursor)return;const key=String(cursor.key);if(key==='scribe-local-v1'||/^account:.*:scribe-local-v1$/.test(key))add('资料保险库 · '+key,cursor.value);cursor.continue();};transaction.oncomplete=resolve;transaction.onerror=()=>reject(transaction.error);});database.close();
+}catch{status.textContent='当前浏览器未能读取资料保险库，可检查浏览器存储中的备份。';}
+selector.replaceChildren();states.forEach((entry,index)=>{const option=document.createElement('option');option.value=index;option.textContent=entry.key+' · 文献 '+(entry.state.docs||[]).length+' 本 / 词卡 '+(entry.state.cards||[]).length+' 张';selector.append(option);});
+if(!states.length){status.textContent='当前网址下没有找到学习记录。请回到之前使用的网址打开此备份页；localhost 与 127.0.0.1 的数据空间不同。';selector.append(new Option('没有找到旧数据',''));return;}
+selector.disabled=false;button.disabled=false;status.textContent='已找到 '+states.length+' 份学习空间。选择需要保留的资料下载备份。';
+button.onclick=()=>{const {state}=states[Number(selector.value)],url=URL.createObjectURL(new Blob([JSON.stringify({state,exportedAt:new Date().toISOString(),format:'scribe-portable-learning-v1'},null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='scribe-learning-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);status.textContent='已下载备份。原空间中的数据仍然保留。';};
+})();
+</script></html>

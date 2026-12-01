@@ -1,5 +1,5 @@
 // 手机上传页逻辑：一套队列 UI，两种传输通道。
-// - 云模式（URL 带 ?t=）：直传 Enter 云私有存储，识别也在云端。
+// - 云模式（URL 带 ?t=）：直传 Sites 云私有存储，识别也在云端。
 // - 局域网模式（无 ?t=，token 由本机服务注入）：沿用原来的 /api/mobile-links 接口，识别在本机。
 import {runUploadPool,uploadCloudFile,uploadSummary,retry} from './upload-engine.js';
 import {prepareSelection,loadFile,saveDraft,readDraft,clearDraft,discardItems,manifestOf} from './upload-store.js';
@@ -13,8 +13,8 @@ const mode = cloudToken ? "cloud" : localToken ? "local" : "invalid";
 const COPY = {
   cloud: {
     title: "选好全部页面，再一次送到云端",
-    intro: "手机不必和电脑连同一个 Wi‑Fi，用移动网络也能上传。全部送达后云端会逐页识别，任何设备打开应用都能阅读。",
-    privacy: "文件保存在 Enter 云私有存储，原页长期保留在云端；识别在云端完成，会消耗项目的 AI 额度。",
+    intro: "手机不必和电脑连同一个 Wi‑Fi，用移动网络也能上传。原件送达后保存至云端，电脑学习页面会逐页识别；关闭后再次打开可继续处理。",
+    privacy: "文件保存在 Sites 云私有存储，原页长期保留在云端；识别在云端完成，使用管理员配置的 AI 服务。",
     wifi: "无需与电脑连接同一 Wi‑Fi：上传完成后云端自动开始识别。",
     ready: "准备上传到云端",
     sending: "正在按顺序上传到云端",
@@ -115,34 +115,8 @@ function xhrRequest(method, url, file, headers, onProgress) {
   });
 }
 
-let cloudClientPromise = null;
-function cloudClient() {
-  if (!cloudClientPromise) {
-    cloudClientPromise = import("./integrations/supabase/client").then((module) => module.supabase);
-  }
-  return cloudClientPromise;
-}
-
 async function callCloud(name, body) {
-  const client = await cloudClient();
-  const { data, error } = await client.functions.invoke(name, { body, timeout:45000 });
-  if (error) {
-    let message = error.message || "云端请求失败，请重试。";
-    let statusCode = 0;
-    const context = error.context;
-    if (context && typeof context.json === "function") {
-      statusCode = context.status || 0;
-      try {
-        const payload = await context.clone().json();
-        if (payload && payload.error) message = payload.error;
-      } catch { /* 保留默认信息 */ }
-    }
-    const failure = new Error(message);
-    failure.status = statusCode;
-    throw failure;
-  }
-  if (data && data.error) throw new Error(data.error);
-  return data;
+  return (await import('./cloud-client.js')).callFunction(name,body);
 }
 
 function createCloudTransport(token) {
@@ -450,7 +424,7 @@ async function uploadAll() {
       }});
       await retry(()=>transport.complete());completionSent=true;
       clearTimeout(persistTimer);await clearDraft(draftScope,queue,sources).catch(error=>console.warn('[scribe] 暂存清理待重试',error.message));
-      show(`全部 ${total} 页已送达`,'原件与顺序已保存。云端后台继续识别和翻译，现在可以关闭本页。');
+      show(`全部 ${total} 页已送达`,'原件与顺序已保存。请在电脑学习页保持连接以持续识别；关闭后再次打开会继续。');
     }catch(error){await persist().catch(()=>{});show('上传暂未完成',error.message);}
     finally{uploading=false;render();}
     return;

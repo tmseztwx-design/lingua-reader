@@ -1,0 +1,11 @@
+{
+  "project": "https://github.com/skywind3000/ECDICT",
+  "revision": "39cfb9672c0906b63569e0453c2e6abfb9ab182a",
+  "license": "MIT",
+  "entries": 64873,
+  "selection": "BNC or contemporary top 50000, exam words, Collins and their attested forms with Chinese and phonetics",
+  "source_sha256": "d1ecbdf9ee2b920afb6f430ca6b6bb9f559588cf0dff86e04bd255f9390843cc",
+  "format": "First-letter shards of gzip-compressed JSON, base64 encoded. Values contain phonetics and Chinese definitions.",
+  "inflections": 14664,
+  "inflection_format": "Attested ECDICT exchange forms mapped to base lemma and grammatical form, with explicit pronunciation when available."
+}

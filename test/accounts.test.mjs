@@ -90,7 +90,8 @@ test('cloud client ignores legacy keys, overrides supplied library identity and 
   try{
     const token=randomBytes(32).toString('hex'),user={id:randomUUID(),role:'member'},calls=[];
     w.localStorage.setItem('scribe-library-key','a'.repeat(64));
-    w.supabase={functions:{invoke:async(name,args)=>{calls.push({name,...args});return {data:args.body.action==='login'?{token,user}:{ok:true}};}}};
+    w.AbortSignal=AbortSignal;
+    w.fetch=async(url,args)=>{const body=JSON.parse(args.body);calls.push({name:url.split('/').at(-1),body});return {ok:true,json:async()=>body.action==='login'?{token,user}:body.action==='sync'?{entries:[],documents:[],conflicts:[]}:{ok:true,user}};};
     w.eval(await inline('cloud-client.js')+';window.createCloud=createCloud;');
     const cloud=w.createCloud();await assert.rejects(cloud.callFunction('scribe-library',{action:'sync'}),error=>error.status===401);assert.equal(calls.length,0);
     await cloud.account.login('reader01','a synthetic test password');
@@ -122,5 +123,33 @@ test('vault waits for login, isolates account caches and keeps unassigned legacy
     const first=randomUUID(),second=randomUUID();await w.__scribeVault.activateAccount(first);assert.equal(JSON.parse(w.localStorage.getItem('scribe-local-v1')).docs.length,0);
     w.localStorage.setItem('scribe-local-v1',JSON.stringify({docs:[{id:'only-first'}],cards:[]}));const pending=w.__scribeVault.flush();await w.__scribeVault.activateAccount(second);await pending;assert.equal(JSON.parse(w.localStorage.getItem('scribe-local-v1')).docs.length,0);
     await w.__scribeVault.activateAccount(first);assert.equal(JSON.parse(w.localStorage.getItem('scribe-local-v1')).docs[0].id,'only-first');assert.equal((await w.__scribeVault.legacyData()).docs[0].id,'legacy');unlock();await w.__scribeBoot;assert.equal(w.privateBoot,true);
+  }finally{w.close();}
+});
+
+test('cookie login restores a new page without storing credentials and survives network failure',async()=>{
+  const w=new JSDOM('<body></body>',{url:'https://test.invalid',runScripts:'outside-only'}).window;
+  try{
+    let loggedIn=false,offline=false;const calls=[];
+    w.fetch=async(url,options)=>{if(offline)throw new Error('network');const body=JSON.parse(options.body);calls.push(body);
+      if(body.action==='login')loggedIn=true;
+      if(body.action==='logout')loggedIn=false;
+      return Response.json(loggedIn?{cookieSession:true,user:{id:'owner-id',role:'owner'}}:body.action==='logout'?{ok:true}:{error:'login required'},{status:loggedIn||body.action==='logout'?200:401});};
+    w.eval(await inline('cloud-client.js')+';window.createCloud=createCloud;');
+    let cloud=w.createCloud();assert.equal(await cloud.account.me(),null);
+    await cloud.account.login('admin','test-password');assert.equal(w.localStorage.length,0);assert.equal(w.sessionStorage.length,0);
+    cloud=w.createCloud();assert.equal((await cloud.account.me()).id,'owner-id');
+    await cloud.callFunction('scribe-library',{action:'other',libraryKey:'forged'});assert.equal(calls.at(-1).libraryKey,undefined);
+    offline=true;await assert.rejects(cloud.account.me());assert.ok(cloud.account.token());offline=false;
+    await cloud.account.logout();assert.equal(cloud.account.token(),'');assert.equal(await cloud.account.me(),null);
+  }finally{w.close();}
+});
+
+test('temporary account check failure offers reconnection without discarding login',async()=>{
+  const w=new JSDOM('<body></body>',{url:'https://test.invalid',runScripts:'outside-only'}).window;
+  try{
+    w.eval(await inline('account-access.js')+';window.requireAccount=requireAccount;');let attempts=0,cleared=false;
+    const pending=w.requireAccount({account:{me:async()=>{if(!attempts++)throw Object.assign(new Error('network'),{status:0});return {id:'owner',role:'owner'};},clear(){cleared=true;}}},{ownerOnly:true});
+    await tick();assert.equal(cleared,false);assert.equal(w.document.querySelector('#accountLoginForm'),null);
+    w.document.querySelector('button').click();assert.equal((await pending).id,'owner');assert.equal(cleared,false);
   }finally{w.close();}
 });

@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {JSDOM} from 'jsdom';
+import {installAISettingsPanel} from '../src/ai-settings-panel.js';
+const config={provider:'cloud',parallelism:4,ocrModel:'vision',reviewModel:'vision',textModel:'text',endpoint:'https://api.openai.com/v1/responses',configured:true};
+test('admin API form waits for functional verification and keeps candidate failures inactive',async t=>{
+ const dom=new JSDOM('<main><div class="account-console-grid"></div></main>',{url:'https://scribe.test'});
+ const previous={document:globalThis.document,window:globalThis.window,Event:globalThis.Event};Object.assign(globalThis,{document:dom.window.document,window:dom.window,Event:dom.window.Event});
+ t.after(()=>{Object.assign(globalThis,previous);dom.window.close();});
+ let finish,sent;
+ installAISettingsPanel({callFunction:async(_,body)=>{if(body.action==='get')return config;sent=body;return new Promise(resolve=>finish=resolve);}},document.querySelector('main'));
+ await new Promise(r=>setTimeout(r,0));
+ const select=document.querySelector('#siteAIProvider');select.value='compatible';select.dispatchEvent(new Event('change'));
+ const preset=document.querySelector('#siteAIPreset');preset.value='qianwen';preset.dispatchEvent(new Event('change'));
+ assert.equal(document.querySelector('#siteAIEndpoint').value,'https://maas.qianwenaiapi.com/compatible-mode/v1');document.querySelector('#siteAIKey').value='test-custom-key-12345';
+ document.querySelector('form').dispatchEvent(new Event('submit',{cancelable:true}));
+ assert.equal(document.querySelector('fieldset').disabled,true);assert.match(document.querySelector('[type=submit]').textContent,/验证/);assert.equal(sent.protocol,'chat');assert.equal(sent.autoModel,true);
+ assert.ok(!('ocrModel' in sent)&&!('reviewModel' in sent)&&!('textModel' in sent));
+ assert.equal(document.querySelector('#siteAIOCR'),null);assert.equal(sent.endpoint,'https://maas.qianwenaiapi.com/compatible-mode/v1');
+ finish({activated:false,verification:{checks:[{label:'图片文字识别',ok:false,error:'不支持图片'}]}});await new Promise(r=>setTimeout(r,0));
+ assert.equal(document.querySelector('fieldset').disabled,false);assert.match(document.querySelector('[role=status]').textContent,/未启用/);assert.match(document.querySelector('#siteAIChecks').textContent,/不支持图片/);assert.equal(document.querySelector('#siteAIKey').value,'');assert.match(document.querySelector('#siteAIActive').textContent,/api.openai.com/);
+});

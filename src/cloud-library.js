@@ -2,6 +2,8 @@ import {localEntries,fingerprint,applyEntries,stampPageUrls} from './sync-state.
 import {readBackupPayload,mergeBackup,summarizeRestore} from './restore-backup.js';
 import {uploadCloudFile,retry} from './upload-engine.js';
 import {captureActivity,applyActivity} from './study-counters.js';
+import {MAX_AI_LANES} from './queue-parallelism.js';
+import {portableBackup} from './portable-backup.js';
 
 const STATE='scribe-local-v1',KEY='scribe-library-key',META='scribe-sync-meta-v1';
 const nativeSet=Storage.prototype.setItem;
@@ -13,6 +15,55 @@ export function installLibrary(cloud, {betaRequired=true}={}) {
   let metadata=read(META,{}),pending={},busy=false,dirty=false,applying=false,readyPromise=null,generation=0;
   let indicator,refreshButton,betaBlocked=false;
   let knownEntries,knownDocuments={};
+  let providerUnavailable=false,activeWorkers=0,parallelism=4,nextProbeAt=0,syncTimer,textRecovery;
+  const processingSessions=new Map();
+  let draftAssistance=null,sessionCursor=0;
+  function requestSync(delay){
+    syncTimer??=setTimeout(()=>{syncTimer=undefined;sync().catch(()=>{});},delay);
+  }
+  function processNext(){
+    if(providerUnavailable||cloud.provider!=='sites'||!cloud.account?.token()||Date.now()<nextProbeAt)return;
+    const watched=[...processingSessions.entries()].filter(([,state])=>state.process).map(([id])=>id);
+    const fromLibrary=(read(STATE,{}).docs||[]).find(doc=>doc.cloudSessionId&&doc.processingState==='processing')?.cloudSessionId;
+    const sessions=watched.length?watched:fromLibrary?[fromLibrary]:[];
+    if(!sessions.length)return;
+    const slots=parallelism-activeWorkers;
+    for(let slot=0;slot<slots;slot++){
+      const sessionId=sessions[sessionCursor++%sessions.length];
+      activeWorkers++;
+      cloud.callFunction('scribe-queue',{action:'processNext',sessionId}).then(result=>{
+        if(Number.isInteger(result.parallelism)&&result.parallelism>=1&&result.parallelism<=MAX_AI_LANES)parallelism=result.parallelism;
+        if(result.blocked)providerUnavailable=true;
+        if(result.worked){
+          if(!processingSessions.size)requestSync(7000);
+        }else{
+          const delay=result.retryAfterMs|| (activeWorkers>1?500:2200);
+          nextProbeAt=Math.max(nextProbeAt,Date.now()+delay);
+          if(!processingSessions.size)requestSync(3000);
+        }
+      }).catch(()=>{nextProbeAt=Math.max(nextProbeAt,Date.now()+3500);})
+        .finally(()=>{activeWorkers--;processNext();});
+    }
+  }
+  function assistDrafts(sessionId,totalPages){
+    if(draftAssistance||textRecovery||document.hidden||(navigator.hardwareConcurrency||0)<6||totalPages<12)return;
+    const deadline=Date.now()+45000;
+    const start=async()=>{
+      const {files}=await cloud.callFunction('scribe-mobile-upload',{action:'assistPages',sessionId});
+      if(!files.length)return;
+      const {restoreMissingText}=await import('./local-ocr.js');
+      const lanes=navigator.hardwareConcurrency>=8?2:1;
+      await Promise.allSettled(Array.from({length:lanes},(_,lane)=>restoreMissingText(cloud,sessionId,
+        files.filter((_,index)=>index%lanes===lane),null,{assist:true,
+          shouldContinue:()=>Date.now()<deadline&&!document.hidden&&!providerUnavailable})));
+    };
+    draftAssistance=start().catch(()=>{}).finally(()=>{draftAssistance=null;});
+  }
+  window.addEventListener('scribe-ai-restored',()=>{providerUnavailable=false;nextProbeAt=0;processNext();});
+  if(cloud.provider==='sites'){
+    setInterval(processNext,1000);
+    document.addEventListener('visibilitychange',()=>{processNext();});
+  }
   const say=message=>{if(indicator)indicator.textContent=message;};
   const key=()=>localStorage.getItem(KEY)||'';
   const betaKey=()=>{try{return JSON.parse(localStorage.getItem('scribe-beta-session')||'null')?.libraryKey||'';}catch{return '';}};
@@ -53,6 +104,24 @@ export function installLibrary(cloud, {betaRequired=true}={}) {
   }
   async function libraryCall(action,body={}){
     return cloud.callFunction('scribe-library',{action,libraryKey:await ensureLibrary(),...body});
+  }
+  async function setBookTrash(sessionId,trashed){
+    const {entry,accepted}=await libraryCall(trashed?'trash':'restore',{sessionId});
+    if(!accepted||!entry)throw new Error('云端未确认书库变更，请再试一次。');
+    while(busy)await pause(75);
+    const entryKey='doc:'+entry.entry_id;
+    if((metadata[entryKey]?.revision||0)<=entry.revision){
+      const next=applyEntries(read(STATE,{}),[entry]);
+      if(trashed&&next.activeDocId===entry.entry_id)next.activeDocId=next.docs[0]?.id||null;
+      applying=true;
+      try{write(STATE,next);}finally{applying=false;}
+      metadata[entryKey]={kind:'doc',id:entry.entry_id,revision:entry.revision,fingerprint:fingerprint({value:entry.value})};
+      knownEntries={...knownEntries,[entryKey]:entry.revision};
+      delete knownDocuments[entry.entry_id];delete pending[entryKey];
+      safeWrite(META,metadata);safeWrite('scribe-sync-pending',pending);
+      window.dispatchEvent(new Event('scribe-cloud-updated'));
+    }
+    if(!trashed)sync().catch(()=>{});
   }
   // 短指纹：只用来判断“内容有没有变”，不参与云端合并，因此不需要整份内容。
   function shortPrint(value){
@@ -188,6 +257,7 @@ export function installLibrary(cloud, {betaRequired=true}={}) {
       const snapshot=state=>JSON.stringify([...localEntries(state)].map(([id,entry])=>[id,fingerprint(entry)]));
       const changed=snapshot(before)!==snapshot(next);
       if(changed){refreshButton.hidden=false;window.dispatchEvent(new Event('scribe-cloud-updated'));}
+      if(response.documents?.length)window.dispatchEvent(new Event('scribe-cloud-pages-updated'));
       say(conflictCount?'同步完成；冲突副本已保留，可导出核对':Object.keys(pending).length?'正在同步剩余内容…':'已同步到云端');
       succeeded=true;
       return response;
@@ -202,7 +272,7 @@ export function installLibrary(cloud, {betaRequired=true}={}) {
   // 只补回本机缺失的文献与学习卡，同 id 条目保留当前版本；随后由同步推到云端。
   // 云端未就绪（没填内测码）时先落在本机，接入书库后会自动同步上去。
   async function restoreBackup(payload){
-    const {state:next,added,skipped}=mergeBackup(read(STATE,{}),readBackupPayload(payload));
+    const {state:next,added,skipped}=mergeBackup(read(STATE,{}),readBackupPayload(cloud.provider==='sites'?portableBackup(payload):payload));
     applying=true;write(STATE,next);applying=false;
     collect();
     try{await sync();}catch{/* 云端暂时不可用：数据已在本机，稍后重试 */ }
@@ -215,11 +285,90 @@ export function installLibrary(cloud, {betaRequired=true}={}) {
   async function upload(token,file,order,onProgress,options){
     return uploadCloudFile(cloud.callFunction,token,file,order,onProgress,options);
   }
-  async function awaitBatch(token,onProgress){
-    for(;;){
-      const status=await retry(()=>cloud.callFunction('scribe-mobile-upload',{action:'status',token}));onProgress?.(status);
-      if(['complete','partial'].includes(status.ocrStatus)){await sync();return status;}
-      await pause(2500);
+  function missingImagePages(pages){
+    return (pages||[]).filter(page=>page.sourceFileId&&String(page.type).startsWith('image/')&&
+      (!page.ocrStage||page.ocrStage==='transcribe')&&!String(page.text||'').trim()&&!page.paragraphs?.some(item=>item?.text));
+  }
+  async function awaitBatch(token,onProgress,{sessionId,retryFailed=false}={}){
+    const sites=cloud.provider==='sites';
+    const statusRequest=()=>cloud.callFunction('scribe-mobile-upload',sites&&sessionId?
+      {action:'statusById',sessionId,summary:true}:{action:'status',token});
+    let recovered=false,retryErrors=retryFailed,localProgress,assisted=false,watch;
+    try{
+      for(;;){
+        const status=await retry(statusRequest);
+        sessionId ||= status.id;
+        providerUnavailable=Boolean(status.aiBlocked);
+        onProgress?.({...status,localProgress});
+        if(status.aiBlocked)throw new Error(status.aiBlocked.message);
+        if(!status.completed){await pause(2500);continue;}
+        if(sites){
+          if(!watch){
+            watch=processingSessions.get(sessionId)||{process:true,watchers:0};
+            watch.watchers++;
+            processingSessions.set(sessionId,watch);
+          }
+          watch.process=status.ocrStatus==='processing'&&!status.bilingualReady;
+          if(watch.process){
+            if(Number.isInteger(status.parallelism)&&status.parallelism>=1&&status.parallelism<=MAX_AI_LANES){
+              parallelism=processingSessions.size===1?status.parallelism:Math.max(parallelism,status.parallelism);
+            }
+            if(status.retryAfterMs)nextProbeAt=Math.max(nextProbeAt,Date.now()+status.retryAfterMs);
+            processNext();
+          }
+          if(!assisted&&watch.process){
+            assisted=true;
+            assistDrafts(sessionId,status.totalPages);
+          }
+        }
+        if(sites&&retryErrors&&status.ocrStatus==='partial'){
+          retryErrors=false;
+          await cloud.callFunction('scribe-queue',{action:'retryBook',sessionId});
+          continue;
+        }
+        if(sites&&!recovered&&(status.ocrStatus==='partial'||status.stalled&&status.retryAfterMs>0)){
+          recovered=true;
+          await sync();
+          const book=(read(STATE,{}).docs||[]).find(doc=>doc.cloudSessionId===sessionId);
+          const pages=missingImagePages(book?.sourcePages).filter(page=>page.ocrStatus==='error'||status.stalled);
+          if(pages.length){
+            const restore=recoverText(sessionId,pages,progress=>{localProgress=progress;});
+            if(status.ocrStatus==='partial'){
+              try{if((await restore).saved)continue;}catch(error){onProgress?.({...status,localError:error.message});}
+            }else{
+              restore.catch(()=>{}).finally(()=>{localProgress=undefined;});
+            }
+          }
+        }
+        if(sites?status.bilingualReady:status.ocrStatus==='complete'){await sync();return status;}
+        if(status.ocrStatus==='partial'){
+          await sync();
+          if(sites&&textRecovery?.sessionId===sessionId){await textRecovery.promise.catch(()=>{});continue;}
+          const first=status.firstError??status.files?.find(file=>file.ocrStatus==='error'),stage=first?.ocrStage==='translate'?'翻译':['layout','review','layout-format'].includes(first?.ocrStage)?'原图审校':'文字识别';
+          throw new Error(first?'整本双语导入尚未完成。第 '+(first.order+1)+' 页'+stage+'遇到问题'+(first.ocrError?'：'+first.ocrError:'。'):'整本双语导入尚未完成。可从书库重试。');
+        }
+        await pause(2500);
+      }
+    }finally{
+      if(watch&&--watch.watchers===0)processingSessions.delete(sessionId);
+    }
+  }
+  async function recoverText(sessionId,pages,onProgress){
+    if(textRecovery){
+      if(textRecovery.sessionId===sessionId)return textRecovery.promise;
+      throw new Error('正在识别另一本文献，完成后可再试。');
+    }
+    if(!pages.length)return {total:0,processed:0,saved:0,failed:0,skipped:0};
+    let synced=0;
+    const promise=import('./local-ocr.js').then(({restoreMissingText})=>restoreMissingText(cloud,sessionId,pages,progress=>{
+      onProgress?.(progress);
+      if(progress.saved&&(synced===0||progress.saved>=synced+4)){synced=progress.saved;sync().catch(()=>{});}
+    }));
+    textRecovery={sessionId,promise};
+    try{return await promise;}
+    finally{
+      textRecovery=undefined;
+      await sync().catch(()=>{});
     }
   }
   // 存储被写满时给用户一条明确的出路：清掉可重建的本机缓存（词库缓存、冲突副本、
@@ -258,7 +407,7 @@ export function installLibrary(cloud, {betaRequired=true}={}) {
       line.textContent='本机数据：'+mode+usage+(vault.info.persisted?' · 已申请持久保存':'')+' · 仅在已连接书库且同步成功后，云端才有对应副本；JSON 导出不包含文件原件。';
     });
   }
-  cloud.library={ensureLibrary,createSession,upload,awaitBatch,sync,call:libraryCall,join:joinLibrary,currentKey:key,storageState,clearLocalCaches,restoreBackup};
+  cloud.library={ensureLibrary,createSession,upload,awaitBatch,recoverText,setBookTrash,sync,call:libraryCall,join:joinLibrary,currentKey:key,storageState,clearLocalCaches,restoreBackup};
   window.addEventListener('scribe-reset-workspace',()=>{
     write('scribe-last-workspace',{libraryKey:key(),state:read(STATE,{}),metadata,pending});
     generation++;knownEntries=undefined;knownDocuments={};if(!cloud.account)localStorage.removeItem(KEY);metadata={};pending={};write(META,{});write('scribe-sync-pending',{});

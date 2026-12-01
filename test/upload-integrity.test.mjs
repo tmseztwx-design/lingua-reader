@@ -263,32 +263,104 @@ test('PostgreSQL confirms every page/original, rejects mismatched retries, atomi
 
 test('desktop uses the new staged pool, prevents double submit and does not rebuild rows on progress',async()=>{
   const store=await import('../src/upload-store.js');
-  const dom=new JSDOM('<div id="upload"><div class="notice"></div><div id="drop"><input id="fileInput"><span class="tiny muted"></span></div><div id="fileRow"><span id="fileName"></span><span id="fileMeta"></span></div><button id="process"></button></div><div id="steps"></div>',{url:'https://upload.test',runScripts:'outside-only'});
+  const dom=new JSDOM('<div id="upload"><div class="notice"></div><div id="drop"><button id="chooseImportFiles">选择文件</button><input id="fileInput" type="file"><p id="importSelectionStatus" hidden></p><span class="tiny muted"></span></div><div id="fileRow"><span id="fileName"></span><span id="fileMeta"></span></div><button id="process"></button></div><div id="steps"></div>',{url:'https://upload.test',runScripts:'outside-only'});
   const w=dom.window;w.TextEncoder=TextEncoder;Object.defineProperty(w,'crypto',{value:globalThis.crypto});
   w.__scribeUploads={...uploadEngine,...store};
-  let created=0,active=0,peak=0,firstRow;const uploaded=[],calls=[];
-  w.__scribeCloud={callFunction:async(name,body)=>{calls.push(body);return{};},library:{
+  let created=0,active=0,peak=0,firstRow,rejectConversion;const uploaded=[],calls=[];
+  w.__scribeCloud={provider:'sites',callFunction:async(name,body)=>{calls.push(body);return{};},library:{
     call:async()=>{await new Promise(resolve=>setTimeout(resolve,10));return {uploadVersion:2};},
     createSession:async()=>{created++;return {token:'synthetic-batch',sessionId:'synthetic-id'};},
     upload:async(token,file,index,onProgress)=>{
       active++;peak=Math.max(peak,active);firstRow??=w.document.querySelector('#computerQueue>div');
       onProgress(50);assert.equal(w.document.querySelector('#computerQueue>div'),firstRow);
       await new Promise(resolve=>setTimeout(resolve,index%3+1));active--;uploaded.push([file.name,index]);
-    },sync:async()=>{},awaitBatch:async()=>{throw new Error('Synthetic pause after cloud submission');},
+    },sync:async()=>{},awaitBatch:()=>new Promise((resolve,reject)=>{rejectConversion=reject;}),
   }};
   const until=async predicate=>{for(let n=0;n<600;n++){if(predicate())return;await new Promise(resolve=>setTimeout(resolve,5));}throw new Error('UI condition timed out');};
   try{
+    w.eval(await readFile(new URL('../public/import-progress.js',import.meta.url),'utf8'));
     w.eval(await readFile(new URL('../public/import-queue.js',import.meta.url),'utf8'));w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
     const input=w.document.querySelector('#fileInput');await until(()=>!input.disabled);
+    const picker=w.document.querySelector('#chooseImportFiles');
+    const status=w.document.querySelector('#importSelectionStatus');
+    let opened=0;
+    input.addEventListener('click',()=>opened++);
+    picker.click();
+    assert.equal(opened,1);
+    Object.defineProperty(input,'files',{configurable:true,value:[new File([],'empty.pdf',{type:'application/pdf'})]});
+    input.dispatchEvent(new w.Event('change',{bubbles:true}));
+    await until(()=>!picker.disabled);
+    assert.match(status.textContent,/空文件/);
+    assert.equal(status.hidden,false);
     Object.defineProperty(input,'files',{value:Array.from({length:120},(_,index)=>new File(['text'],`page-${index}.txt`,{type:'text/plain'}))});
     input.dispatchEvent(new w.Event('change',{bubbles:true}));await until(()=>w.document.querySelectorAll('#computerQueue>div').length===120);
+    assert.match(status.textContent,/已加入队列，共 120 项/);
     w.document.querySelector('[aria-label="下移"]').click();
     const button=w.document.querySelector('#process');button.click();button.click();
+    assert.equal(button.getAttribute('aria-busy'),'true');
+    assert.equal(w.document.querySelector('#computerQueue').hidden,true);
+    assert.equal(w.document.querySelector('[role="progressbar"]').getAttribute('aria-valuenow'),'0');
+    await until(()=>rejectConversion);
+    assert.equal(picker.disabled,false,'the second import can start while the first converts');
+    assert.equal(w.document.querySelector('.computer-queue-tools').hidden,true);
+    assert.match(status.textContent,/整批原件已保存/);
+    const saved=await store.readDraft('desktop:'+Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('local'))),n=>n.toString(16).padStart(2,'0')).join(''));
+    assert.equal(saved,undefined,'the server acknowledged all originals before the draft was released');
+    rejectConversion(new Error('Synthetic pause after cloud submission'));
     await until(()=>/Synthetic pause/.test(w.document.querySelector('#computerQueueHint').textContent));
     assert.equal(created,1);assert.equal(uploaded.length,120);assert.equal(peak,3);assert.equal(active,0);
     const manifest=calls.find(call=>call.action==='prepare').manifest;
     assert.equal(manifest.files[0].name,'page-1.txt');assert.equal(manifest.files[1].name,'page-0.txt');
     assert.equal(uploaded.find(([name])=>name==='page-1.txt')[1],0);assert.equal(calls.filter(call=>call.action==='complete').length,1);
-    assert.equal(await store.readDraft('desktop:'+Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('local'))),n=>n.toString(16).padStart(2,'0')).join('')),undefined);
+    assert.notEqual(button.dataset.completed,'true');
+    assert.equal(button.getAttribute('aria-busy'),'false');
+    assert.equal(w.document.querySelector('[role="progressbar"]').getAttribute('aria-valuenow'),'25');
+    assert.equal(w.document.querySelector('.import-journey').dataset.state,'error');
+    assert.equal(w.sessionStorage.getItem('scribe-open-import-reader'),null);
+    assert.match(status.textContent,/从书库继续处理/);
+  }finally{dom.window.close();}
+});
+
+test('an acknowledged batch cannot delete a newer queue saved in another tab',async()=>{
+  const store=await import('../src/upload-store.js');
+  const scope='desktop:parallel-clear-test';
+  const old=await store.stageFile(new File(['one'],'one.txt',{type:'text/plain'}));
+  const next=await store.stageFile(new File(['two'],'two.txt',{type:'text/plain'}));
+  await store.saveDraft(scope,[next],{cloudSession:{sessionId:'next'},locked:true});
+  await store.releaseSubmittedDraft(scope,{sessionId:'old'},[old]);
+  const saved=await store.readDraft(scope);
+  assert.equal(saved.cloudSession.sessionId,'next');
+  assert.equal(await (await store.loadFile(saved.items[0])).text(),'two');
+  await store.clearDraft(scope,[old,next]);
+});
+
+test('desktop restores the cloud receipt instead of the locked queue if upload confirmation was lost',async()=>{
+  const store=await import('../src/upload-store.js');
+  const dom=new JSDOM('<div id="upload"><div class="notice"></div><div id="drop"><button id="chooseImportFiles">选择文件</button><input id="fileInput" type="file"><p id="importSelectionStatus" hidden></p></div><div id="fileRow"><span id="fileName"></span><span id="fileMeta"></span></div><button id="process"></button></div>',{url:'https://upload.test',runScripts:'outside-only'});
+  const w=dom.window;w.TextEncoder=TextEncoder;Object.defineProperty(w,'crypto',{value:globalThis.crypto});
+  const owner='account:receipt-test';
+  const scope='desktop:'+Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(owner))),n=>n.toString(16).padStart(2,'0')).join('');
+  w.localStorage.setItem('scribe-library-key',owner);
+  w.__scribeUploads={...uploadEngine,...store};
+  const item=await store.stageFile(new File(['source'],'previous.txt',{type:'text/plain'}));
+  const session={token:'synthetic-previous',sessionId:'previous-doc'};
+  await store.saveDraft(scope,[item],{cloudSession:session,locked:true});
+  let statusCalls=0;
+  w.__scribeCloud={provider:'sites',library:{sync:async()=>{}},callFunction:async(name,body)=>{
+    assert.equal(name,'scribe-mobile-upload');assert.equal(body.action,'statusById');assert.equal(body.sessionId,'previous-doc');
+    statusCalls++;
+    return {completed:true,bilingualReady:true};
+  }};
+  try{
+    w.eval(await readFile(new URL('../public/import-progress.js',import.meta.url),'utf8'));
+    w.eval(await readFile(new URL('../public/import-queue.js',import.meta.url),'utf8'));w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
+    const picker=w.document.querySelector('#chooseImportFiles');
+    for(let n=0;n<200&&picker.disabled;n++)await new Promise(resolve=>setTimeout(resolve,5));
+    assert.equal(picker.disabled,false);
+    assert.equal(statusCalls,1);
+    assert.equal(await store.readDraft(scope),undefined);
+    await assert.rejects(store.loadFile(item),/暂存文件已不可用/);
+    assert.match(w.document.querySelector('#importSelectionStatus').textContent,/文献已就绪/);
+    assert.equal(w.document.querySelector('.computer-queue-tools').hidden,true);
   }finally{dom.window.close();}
 });

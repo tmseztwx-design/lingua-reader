@@ -6,10 +6,24 @@
 
   ready(function () {
     var input = document.querySelector('#fileInput');
+    var picker = document.querySelector('#chooseImportFiles');
+    var selectionStatus = document.querySelector('#importSelectionStatus');
     var drop = document.querySelector('#drop');
     var button = document.querySelector('#process');
     var row = document.querySelector('#fileRow');
     if (!input || !drop || !button || !row) return;
+    if (picker) picker.addEventListener('click', function () {
+      // Do not surprise someone who has the next file chooser open.
+      if(visibleCloudBatch)visibleCloudBatch.autoOpen=false;
+      input.click();
+    });
+
+    function showSelectionStatus(message, failed) {
+      if (!selectionStatus) return;
+      selectionStatus.textContent = message;
+      selectionStatus.hidden = !message;
+      selectionStatus.style.color = failed ? 'var(--danger, #a32e42)' : '';
+    }
 
     if (sessionStorage.getItem('scribe-open-import-reader') === '1') {
       sessionStorage.removeItem('scribe-open-import-reader');
@@ -25,7 +39,7 @@
     var queue = [];
     var sources = [];
     var engine = window.__scribeUploads;
-    var draftScope = null, persistTimer;
+    var draftScope = null, persistTimer, draftWrite = Promise.resolve();
     var restoring = false;
     async function ownerScope(owner) {
       var digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(owner));
@@ -35,10 +49,15 @@
       if (!draftScope)draftScope=await ownerScope(localStorage.getItem('scribe-library-key')||'local');
       return draftScope;
     }
-    async function persist() {
-      if (!engine) return;
+    function persist() {
+      if (!engine) return Promise.resolve();
       clearTimeout(persistTimer);
-      await engine.saveDraft(await scope(),queue,{sources:sources,cloudSession:cloudSession,locked:locked,localSession:button.dataset.sessionId||'',serverDocument:serverDocument});
+      var items=queue.slice();
+      var options={sources:sources.slice(),cloudSession:cloudSession,locked:locked,localSession:button.dataset.sessionId||'',serverDocument:serverDocument};
+      draftWrite=draftWrite.catch(function(){}).then(async function(){
+        await engine.saveDraft(await scope(),items,options);
+      });
+      return draftWrite;
     }
     function persistSoon() { if(engine){clearTimeout(persistTimer);persistTimer=setTimeout(function(){persist().catch(function(error){hintText.textContent=error.message;});},400);} }
     var working = false;
@@ -55,9 +74,9 @@
     input.accept = '.pdf,.doc,.docx,.jpg,.jpeg,.png,.heic,.heif,.txt';
     var formats=drop.querySelector('p.muted');if(formats)formats.textContent='从电脑选择 PDF、DOCX、JPG、PNG、TXT；HEIC 和旧版 DOC 请先转换';
     var hint = input.parentElement.querySelector('.tiny.muted');
-    if (hint) hint.textContent = '支持多选和拖入文件。确认顺序后整批上传云端，后台识别时可关闭页面，稍后在书库查看。';
+    if (hint) hint.textContent = '支持多选和拖入文件。确认顺序后整批上传云端，双语转换期间保持网站打开，进度可从书库恢复。';
     var notice = document.querySelector('#upload .notice');
-    if (notice) notice.innerHTML = '<b>云端处理：</b>原件按确认顺序上传并保存；整批送达后由后台逐页识别。失败页保留原件，可重试。识别消耗项目 AI 额度。';
+    if (notice) notice.innerHTML = '<b>云端处理：</b>原件按确认顺序上传并保存；整批送达后并行识别、对照原图审校并翻译。失败页保留原件，可重试。识别消耗项目 AI 额度。';
     var labels = document.querySelectorAll('#steps .step');
     ['保存原件与顺序', '读取文档页面', '识别图片文字', '整理可读文本', '生成互动精读页', '保留原文与页码', '加入书库和学习区'].forEach(function (label, index) {
       if (labels[index]) labels[index].lastChild.textContent = label;
@@ -71,6 +90,22 @@
     tools.innerHTML = '<span id="computerQueueHint">确认页序后并发上传；完成快慢不会改变页序</span><span class="computer-queue-sort">排序：<button id="sortQueueByName" type="button">按名称</button><button id="sortQueueByTime" type="button">按上传时间</button></span><button id="clearComputerQueue" type="button">清空队列</button>';
     row.insertAdjacentElement('afterend', list);
     list.insertAdjacentElement('afterend', tools);
+    var progressHost = document.createElement('div');
+    progressHost.className = 'import-journey-host';
+    progressHost.hidden = true;
+    list.insertAdjacentElement('afterend', progressHost);
+    var displayProgress = window.__scribeImportProgress?.mount(progressHost);
+    var lastJourney, visibleCloudBatch;
+    function showJourney(value) {
+      lastJourney=value;
+      progressHost.hidden=false;
+      displayProgress?.(value);
+    }
+    function setBusyLabel(label) {
+      button.toggleAttribute('data-import-active',working);
+      button.setAttribute('aria-busy',String(working));
+      if(label)button.textContent=label;
+    }
     var hintText = tools.querySelector('#computerQueueHint');
     var clearButton = tools.querySelector('#clearComputerQueue');
     // 续传模式：从精读页「＋ 添加页面」进入，本批识别完成后并入该文献末尾，不再生成新书。
@@ -86,6 +121,7 @@
       bannerCancel.textContent = '取消续传';
       bannerCancel.addEventListener('click', function () {
         sessionStorage.removeItem('scribe-append-into');
+        if(cloudSession){cloudSession.appendInto=null;persistSoon();}
         appendBanner.remove();
       });
       appendBanner.append(bannerText, bannerCancel);
@@ -105,7 +141,14 @@
     }
     function render() {
       list.innerHTML = '';
-      queue.forEach(function (item, index) {
+      var showFiles=!locked&&!working;
+      list.hidden=!showFiles;
+      row.hidden=!showFiles;
+      var stages=document.querySelector('#steps');if(stages)stages.hidden=!showFiles;
+      tools.querySelector('.computer-queue-sort').hidden=!showFiles;
+      if(showFiles){progressHost.hidden=true;lastJourney=undefined;}
+      setBusyLabel();
+      (showFiles?queue:[]).forEach(function (item, index) {
         var entry = document.createElement('div');
         entry.className = 'computer-queue-item ' + (item.state || '');
         entry.dataset.index = String(index);
@@ -135,12 +178,18 @@
         item.element = entry;
         list.appendChild(entry);
       });
+      tools.hidden = !queue.length;
+      tools.style.display = tools.hidden ? 'none' : '';
       clearButton.disabled = working || expanding || restoring || !queue.length;
       clearButton.textContent=locked?'取消本机上传队列':'清空队列';
       var legacyClear=document.querySelector('#clearFile');if(legacyClear)legacyClear.disabled=working||expanding||restoring;
       sortNameButton.disabled = locked || working || queue.length < 2;
       sortTimeButton.disabled = locked || working || queue.length < 2;
       input.disabled = locked || working || expanding || restoring;
+      if (picker) {
+        picker.disabled = input.disabled;
+        picker.textContent = expanding ? '正在准备文件…' : restoring ? '正在恢复队列…' : '选择文件';
+      }
       button.disabled = !queue.length || working || expanding || restoring;
       if (!locked && !working) button.textContent = queue.length ? '确认顺序，上传全部 ' + queue.length + ' 个文件' : '开始云端处理';
       if (queue.length && !locked && !working) hintText.textContent = '可拖动换位，也可用 ↑ ↓ 或按名称/时间排序；上传开始后顺序锁定';
@@ -243,11 +292,16 @@
       if (locked || working || expanding || restoring) return;
       var picked = Array.from(files || []);
       if (!picked.length) return;
-      expanding = true; button.disabled = true;
+      expanding = true;
+      visibleCloudBatch = null;
+      render();
+      showSelectionStatus('已选中 ' + picked.length + ' 个文件，正在准备…');
       var expanded = null, preparationError = null;
       try {
         if(engine){
-          var prepared=await engine.prepareSelection(picked,{existing:queue.length,onProgress:function(done,total){hintText.textContent='正在逐页暂存 PDF · '+done+' / '+total+'；请保持本页在前台';}});
+          var prepared=await engine.prepareSelection(picked,{existing:queue.length,onProgress:function(done,total){
+            showSelectionStatus('正在准备 PDF，第 ' + done + ' / ' + total + ' 页');
+          }});
           prepared.items.forEach(function(item){item.seq=addSequence++;queue.push(item);});
           sources=sources.concat(prepared.sources);
           await persist();
@@ -260,7 +314,12 @@
         }
       } catch(error){preparationError=error;}
       finally { expanding = false; button.disabled = false;render(); }
-      if(preparationError){hintText.textContent=preparationError.message;document.querySelector('#fileMeta').textContent=preparationError.message;return;}
+      if(preparationError){
+        var message = '无法准备所选文件。' + (preparationError.message || '请重新选择后再试。');
+        showSelectionStatus(message, true);
+        hintText.textContent = message;
+        return;
+      }
       if (queue.length) {
         row.classList.add('show');
         document.querySelector('#fileName').textContent = queue.length + ' 个文件已加入队列';
@@ -268,6 +327,7 @@
           ? expanded.failed.join('、') + ' 无法在浏览器拆页：不超过 8 MB 的将整份上传，超过 8 MB 的已跳过（请保持本页在前台，重新添加该文件）。'
           : '确认顺序后，整批处理';
         render();
+        showSelectionStatus('已加入队列，共 ' + queue.length + ' 项。请核对顺序后开始上传。');
       }
     }
 
@@ -288,15 +348,25 @@
     document.addEventListener('dragover', function (event) {
       if (event.target.closest && event.target.closest('#drop')) event.preventDefault();
     }, true);
+    function resetQueue() {
+      queue = [];sources=[];cloudSession=null;locked=false;currentDocument=null;serverDocument=null;button.onclick=null;
+      delete button.dataset.sessionId;delete button.dataset.completed;delete button.dataset.retryRecognition;
+      input.value='';
+      row.classList.remove('show');
+      showSelectionStatus('');
+      render();
+    }
     function clearQueue() {
       if (working || expanding || restoring) return;
       if(locked&&!confirm('清除本机暂存队列？不会删除书库文献；未提交的云端通道到期后保留 30 天再清理。'))return;
       clearTimeout(persistTimer);
-      if(engine)engine.clearDraft(draftScope,queue,sources).catch(function(error){hintText.textContent=error.message;});
-      queue = [];sources=[];cloudSession=null;locked=false;currentDocument=null;serverDocument=null;button.onclick=null;
-      delete button.dataset.sessionId;delete button.dataset.completed;delete button.dataset.retryRecognition;
-      row.classList.remove('show');
-      render();
+      if(engine){
+        var removedItems=queue, removedSources=sources;
+        draftWrite=draftWrite.catch(function(){}).then(async function(){
+          await engine.clearDraft(await scope(),removedItems,removedSources);
+        }).catch(function(error){hintText.textContent=error.message;});
+      }
+      resetQueue();
     }
     clearButton.addEventListener('click',clearQueue);
     var legacyClear=document.querySelector('#clearFile');if(legacyClear)legacyClear.addEventListener('click',function(event){event.stopImmediatePropagation();clearQueue();},true);
@@ -379,7 +449,7 @@
     }
     async function processAll() {
       if (!queue.length || working || button.dataset.completed === 'true') return;
-      if(localStorage.getItem('scribe-upload-channel')!=='local') return processCloud();
+      if(window.__scribeCloud?.provider==='sites'||localStorage.getItem('scribe-upload-channel')!=='local') return processCloud();
       working = true;
       locked = true;
       button.disabled = true;
@@ -458,19 +528,81 @@
       if (sources[0] && sources.every(function (source) { return source === sources[0]; })) return sources[0];
       return queue.length === 1 ? queue[0].file.name.replace(/\.[^.]+$/, '') : '电脑上传文献（' + queue.length + ' 个文件）';
     }
+    function appendDestination() {
+      try {return JSON.parse(sessionStorage.getItem('scribe-append-into')||'null');}catch(error){return null;}
+    }
+    function whenCloudReady() {
+      if(window.__scribeCloud?.library)return Promise.resolve(window.__scribeCloud);
+      return new Promise(function(resolve){
+        window.addEventListener('scribe-cloud-ready',function(){resolve(window.__scribeCloud);},{once:true});
+      });
+    }
+    async function releaseCloudQueue(batch) {
+      clearTimeout(persistTimer);
+      if(engine){
+        await draftWrite.catch(function(){});
+        try{await engine.releaseSubmittedDraft(await scope(),batch,queue,sources);}
+        catch(error){console.warn('[scribe] 已提交队列暂存清理待重试',error.message);}
+      }
+      working=false;
+      resetQueue();
+    }
+    function followCloudBatch(cloud,batch,total,retryFailed,status) {
+      visibleCloudBatch=batch;batch.autoOpen=!status;
+      function visible(){return visibleCloudBatch===batch&&!queue.length&&!working&&!expanding;}
+      function report(progress){
+        if(visible())showJourney(progress);
+      }
+      hintText.textContent='原件已保存至云端，可在书库查看双语转换进度。';
+      showSelectionStatus('整批原件已保存。现在可以继续导入其他文献。');
+      report({total:total,counts:[total,0,0,0],message:'原件已保存，正在云端生成双语文献。'});
+      cloud.library.sync().catch(function(){});
+      if(status?.bilingualReady){
+        report({total:total,counts:[total,total,total,total],ready:true});
+        showSelectionStatus('文献已就绪，可从书库打开。');
+        return;
+      }
+      cloud.library.awaitBatch(batch.token,function(progress){
+        var value=window.__scribeImportProgress?.fromBatch(progress);
+        if(value)report(value);
+      },{sessionId:batch.sessionId,retryFailed:retryFailed}).then(function(finalStatus){
+        if(!visible())return;
+        if(!finalStatus.bilingualReady)throw new Error('仍有页面未完成双语处理。');
+        report({total:total,counts:[total,total,total,total],ready:true});
+        showSelectionStatus('文献已就绪，可从书库打开。');
+        if(!batch.autoOpen||!document.querySelector('#upload.active'))return;
+        var state=JSON.parse(localStorage.getItem('scribe-local-v1')||'{}');
+        var documentId='cloud-'+batch.sessionId;
+        if(!state.docs?.some(function(doc){return doc.id===documentId;}))return;
+        state.activeDocId=documentId;
+        localStorage.setItem('scribe-local-v1',JSON.stringify(state));
+        sessionStorage.setItem('scribe-open-import-reader','1');
+        location.reload();
+      }).catch(function(error){
+        if(!visible())return;
+        report({...lastJourney,total:total,error:error.message});
+        hintText.textContent=error.message;
+        showSelectionStatus('原件已保存。请从书库继续处理这本文献。');
+      });
+    }
     async function processCloud() {
       if(working)return;
       if(engine){try{engine.manifestOf(queue,sources);}catch(error){hintText.textContent=error.message;return;}}
       if(engine){
         working=true;render();
         try{
+          setBusyLabel('正在锁定顺序并准备上传…');
+          showJourney({total:queue.length,counts:[0,0,0,0],message:'已确认整批页序'});
           var readyCloud=window.__scribeCloud;
           if(!readyCloud||!readyCloud.library)throw new Error('云端组件尚未加载，请稍后重试。');
           var capability=await readyCloud.library.call('capabilities');
-          if(capability.uploadVersion!==2)throw new Error('云端上传服务尚未升级；文件已暂存本机，请管理员先完成部署。');
+          if(capability.uploadVersion<2)throw new Error('云端上传服务尚未升级；文件已暂存本机，请管理员先完成部署。');
         }catch(error){working=false;render();hintText.textContent=error.message;button.textContent='队列已保留，稍后重试';return;}
       }
       working=true;locked=true;button.disabled=true;render();
+      setBusyLabel('正在保存整批原件…');
+      showJourney({total:queue.length,counts:[cloudSession?.submitted?queue.length:0,0,0,0]});
+      var detached=false;
       try {
         var cloud=window.__scribeCloud;
         if(!cloud || !cloud.library) throw new Error('云端组件尚未加载，请稍后重试。');
@@ -478,7 +610,10 @@
           var remote=await engine.retry(function(){return cloud.callFunction('scribe-mobile-upload',{action:'status',token:cloudSession.token});});
           if(remote.completed)cloudSession.submitted=true;
         }
-        if(!cloudSession) cloudSession=await cloud.library.createSession({title:batchTitle()});
+        if(!cloudSession) {
+          cloudSession=await cloud.library.createSession({title:batchTitle()});
+          cloudSession.appendInto=appendDestination();
+        }
         if(engine&&!cloudSession.submitted){
           await persist();
           await engine.retry(function(){return cloud.callFunction('scribe-mobile-upload',{action:'prepare',token:cloudSession.token,manifest:engine.manifestOf(queue,sources)});});
@@ -487,9 +622,9 @@
             var file=await engine.loadFile(item);
             await cloud.library.upload(cloudSession.token,file,index<queue.length?index:index-queue.length,onProgress,{role:index<queue.length?'page':'original',clientId:item.id,checkpoint:{url:item.resumeUrl,save:async function(url){item.resumeUrl=url;await persist();}}});
           },{concurrency:3,onChange:function(item){
-            updateItem(item);
             var summary=engine.uploadSummary(transfers);
-            hintText.textContent='云端上传 · 已保存 '+summary.done+' / '+summary.total+' · '+summary.percent+'%（页序已锁定）';
+            showJourney({total:queue.length,counts:[summary.percent*queue.length/100,0,0,0],message:summary.done+' / '+summary.total+' 项已保存'});
+            hintText.textContent='页序已锁定，保持网站打开可继续处理。';
             if(item.state!=='uploading')persistSoon();
           }});
         }else if(!engine){
@@ -502,33 +637,55 @@
           }catch(error){item.state='error';throw error;}
         }
         }
+        var resuming=Boolean(cloudSession.submitted);
         if(!cloudSession.submitted){await cloud.callFunction('scribe-mobile-upload',{action:'complete',token:cloudSession.token});cloudSession.submitted=true;}
+        var appendInto=cloudSession.appendInto===undefined?appendDestination():cloudSession.appendInto;
+        if(cloud.provider==='sites'&&!appendInto?.sessionId){
+          var batch=cloudSession,total=queue.length;
+          await releaseCloudQueue(batch);
+          detached=true;
+          followCloudBatch(cloud,batch,total,resuming);
+          return;
+        }
+        if(engine){clearTimeout(persistTimer);await persist().catch(function(){});}
         await cloud.library.sync();
-        if(engine){clearTimeout(persistTimer);await engine.clearDraft(await scope(),queue,sources).catch(function(error){console.warn('[scribe] 暂存清理待重试',error.message);});}
-        hintText.innerHTML='<span class="import-wait">全部原件已保存，云端后台正在处理；可以关闭页面，稍后在书库查看</span>';
-        await cloud.library.awaitBatch(cloudSession.token,function(status){
-          var done=status.files.filter(function(file){return file.ocrStatus==='complete'||file.ocrStatus==='error';}).length;
-          hintText.innerHTML='<span class="import-wait">云端后台识别 · '+done+' / '+status.files.length+'；关闭页面也会继续</span>';
-        });
-        var appendInto=null;try{appendInto=JSON.parse(sessionStorage.getItem('scribe-append-into')||'null');}catch(error){}
+        setBusyLabel('正在生成双语文献…');
+        hintText.textContent='原件已保存。保持网站打开可继续处理。';
+        showJourney({total:queue.length,counts:[queue.length,0,0,0]});
+        var finalStatus=await cloud.library.awaitBatch(cloudSession.token,function(status){
+          var value=window.__scribeImportProgress?.fromBatch(status);
+          if(value)showJourney(value);
+          if(status.localError)hintText.textContent=status.localError;
+        },{sessionId:cloudSession.sessionId,retryFailed:resuming});
+        if(cloud.provider==='sites'&&!finalStatus.bilingualReady)throw new Error('仍有页面未完成双语处理。');
         if(appendInto&&appendInto.sessionId){
-          hintText.innerHTML='<span class="import-wait">识别完成，正在并入《'+appendInto.title+'》…</span>';
-          await cloud.callFunction('scribe-mobile-upload',{action:'absorb',token:cloudSession.token,into:appendInto.sessionId,libraryKey:localStorage.getItem('scribe-library-key')});
+          hintText.textContent='双语处理完成，正在并入《'+appendInto.title+'》…';
+          await cloud.callFunction('scribe-mobile-upload',{action:cloud.provider==='sites'?'absorbById':'absorb',sessionId:cloudSession.sessionId,token:cloudSession.token,into:appendInto.sessionId,libraryKey:localStorage.getItem('scribe-library-key')});
+          await releaseCloudQueue(cloudSession);
+          detached=true;
           sessionStorage.removeItem('scribe-append-into');
-          await cloud.library.sync();
+          var appendedState=JSON.parse(localStorage.getItem('scribe-local-v1')||'{}');
+          appendedState.activeDocId='cloud-'+appendInto.sessionId;
+          localStorage.setItem('scribe-local-v1',JSON.stringify(appendedState));
+          await cloud.library.sync().catch(function(){});
           sessionStorage.setItem('scribe-open-import-reader','1');location.reload();return;
         }
-        button.dataset.completed='true';button.textContent='处理完成，打开精读 →';
-        var state=JSON.parse(localStorage.getItem('scribe-local-v1')||'{}');state.activeDocId='cloud-'+cloudSession.sessionId;
-        localStorage.setItem('scribe-local-v1',JSON.stringify(state));await cloud.library.sync();
+        var completedBatch=cloudSession,total=queue.length;
+        await releaseCloudQueue(completedBatch);
+        detached=true;
+        showJourney({total:total,counts:[total,total,total,total],ready:true});
+        var state=JSON.parse(localStorage.getItem('scribe-local-v1')||'{}');state.activeDocId='cloud-'+completedBatch.sessionId;
+        localStorage.setItem('scribe-local-v1',JSON.stringify(state));
         sessionStorage.setItem('scribe-open-import-reader','1');location.reload();
       }catch(error){
         if(engine&&!cloudSession?.submitted)await persist().catch(function(){});
         var message=String(error&&error.message||'上传失败');
         if(/quota|exceeded/i.test(message))message='本机存储空间不足，这次进度没能写进浏览器：请点「清理本机缓存」后重试；云端数据不受影响。';
-        hintText.textContent=message;button.textContent='重试云端上传与处理';
+        hintText.textContent=message;
+        showJourney({...lastJourney,total:queue.length,error:message});
+        button.textContent=cloudSession?.submitted?'继续处理已保存的文献':'重试上传';
       }
-      finally{working=false;render();button.disabled=false;}
+      finally{if(!detached){working=false;render();setBusyLabel();}}
     }
     button.addEventListener('click', function (event) {
       if (!queue.length) return;
@@ -551,16 +708,37 @@
           }
         }
         return draft;
-      }).then(function(draft){
+      }).then(async function(draft){
         if(!draft||!draft.items.length)return;
         queue=draft.items;sources=draft.sources||[];cloudSession=draft.cloudSession||null;locked=Boolean(draft.locked);
         if(draft.localSession)button.dataset.sessionId=draft.localSession;serverDocument=draft.serverDocument||null;
+        var appendInto=cloudSession?.appendInto===undefined?appendDestination():cloudSession.appendInto;
+        if(cloudSession&&!appendInto?.sessionId&&(window.__scribeSitesActive||window.__scribeCloud?.provider==='sites')){
+          var cloud=await whenCloudReady(),remote;
+          if(!cloudSession.submitted) {
+            // The final request can succeed even when its response was lost. Only
+            // release an unconfirmed local queue after checking the actual batch.
+            try{
+              remote=await cloud.callFunction('scribe-mobile-upload',cloudSession.sessionId
+                ?{action:'statusById',sessionId:cloudSession.sessionId,summary:true}
+                :{action:'status',token:cloudSession.token});
+            }catch(error){}
+          }
+          if(cloudSession.submitted||remote?.completed){
+            var batch=cloudSession,total=queue.length;
+            await releaseCloudQueue(batch);
+            restoring=false;
+            render();
+            followCloudBatch(cloud,batch,total,false,remote);
+            return;
+          }
+        }
         queue.forEach(function(item){if(item.state==='uploading')item.state='';});
         addSequence=queue.length;row.classList.add('show');
         document.querySelector('#fileName').textContent='已恢复 '+queue.length+' 个待传文件';
         document.querySelector('#fileMeta').textContent='文件和页序已从本机暂存库恢复，点击继续上传。';
         hintText.textContent='已恢复上次上传队列；成功项不会重复传输';
-      }).catch(function(error){hintText.textContent=error.message;}).finally(function(){restoring=false;render();});
+      }).catch(function(error){hintText.textContent=error.message;}).finally(function(){if(restoring){restoring=false;render();}});
     }
     list.addEventListener('drop',persistSoon);
     render();

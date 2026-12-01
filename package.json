@@ -7,18 +7,29 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
+    "dev": "node scripts/dev-sites.mjs",
+    "dev:frontend": "vite",
+    "build": "node scripts/build-sites.mjs",
+    "build:frontend": "vite build",
+    "dev:sites": "node scripts/preview-sites.mjs",
     "preview": "vite preview",
-    "start": "node server.mjs",
+    "start": "node scripts/preview-sites.mjs",
+    "start:legacy": "node server.mjs",
     "check": "node --check server.mjs && python3 -c \"import ast, pathlib; ast.parse(pathlib.Path('ocr_worker.py').read_text(encoding='utf-8'))\"",
     "test": "node --test test/*.test.mjs && node test/server-smoke.mjs",
     "bundle:functions": "node scripts/bundle-functions.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.117.2",
+    "@tesseract.js-data/eng": "1.0.0",
     "pdfjs-dist": "^6.4.299",
-    "qrcode": "1.5.4"
+    "qrcode": "1.5.4",
+    "tesseract.js": "6.0.1",
+    "tesseract.js-core": "6.1.2",
+    "@remotion/player": "4.0.538",
+    "remotion": "4.0.538",
+    "react": "19.2.0",
+    "react-dom": "19.2.0"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.8",

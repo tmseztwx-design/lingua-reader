@@ -8,7 +8,12 @@ import * as uploadEngine from './upload-engine.js';
 import * as uploadStore from './upload-store.js';
 import {installOriginalDownload} from './original-download.js';
 import {installReview} from './review-ui.js';
+import {arrangeReadingPage} from './document-layout.js';
 import './review.css';
+import './document-layout.css';
+
+window.__scribeMountStudio=host=>import('./import-studio.jsx').then(({mountStudio})=>mountStudio(host));
+window.dispatchEvent(new Event('scribe-studio-ready'));
 
 const route = new URLSearchParams(location.search);
 const cloud = createCloud();
@@ -33,6 +38,8 @@ if (route.get('admin') === '1') {
   requireAccount(cloud).then(async user=>{
     // Do not execute reading/upload scripts against a previous account's cache.
     await window.__scribeVault?.activateAccount(user.id);
+    window.__scribeSitesActive=cloud.provider==='sites';
+    window.__scribeArrangeReadingPage=arrangeReadingPage;
     window.__scribeAccessUnlock?.();
     await window.__scribeBoot;
     start(user);
