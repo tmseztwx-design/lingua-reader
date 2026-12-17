@@ -21,6 +21,7 @@ export function installReview(){
   const root=document.querySelector('#review');
   if(!root||root.dataset.reviewInstalled)return;
   root.dataset.reviewInstalled='1';
+  let search='',status='all',visible=30;
   let options,session=null,screen='home',currentId=null,shown=false,typed='',checked=null,contextHint=false,undo=null,notice='',error='',fingerprint='',materialSignature='',saving=false;
   const library=()=>localStorage.getItem('scribe-library-key')||'local';
   const read=()=>readJSON(STATE,{docs:[],cards:[],settings:{}});
@@ -64,16 +65,19 @@ export function installReview(){
   function statsHTML(stats){return '<div class="review-metrics" aria-label="真实复习统计">'+[
     ['今日已学',stats.studied,'张 · 各卡仅计一次'],['到期复习',stats.due,'张 · 优先温习'],['还未学习',stats.new,'张 · 按每日上限学习'],['后续计划',stats.future,'张 · 未到期不打扰']
   ].map(([title,total,sub])=>'<div><span>'+title+'</span><strong>'+total+'</strong><small>'+sub+'</small></div>').join('')+'</div>';}
-  function header(state,stats){
-    const resumable=session&&(session.queue.length||session.waiting.length),ready=buildQueue(materialCards(state),options).length;
+  function header(state,stats={}){
+    const resumable=session&&(session.queue.length||session.waiting.length),ready=screen==='home'&&buildQueue(materialCards(state),options).length;
     const mainAction=resumable?'resume':ready||!stats.total?'start':'practice',mainLabel=resumable?'继续本轮 →':ready?'开始学习 →':stats.total?'随心练习 →':'去书库收词 →';
-    return '<div class="review-heading"><div><div class="eyebrow">YOUR READING, REMEMBERED</div><h1>让读过的，真正记住。</h1><p>从原书中积累，在恰当的时候再遇见。</p></div><div class="review-heading-actions">'+(screen==='home'?button(mainAction,mainLabel,'review-btn primary'):'')+button('theme',root.classList.contains('review-dark')?'☀ 日间':'☾ 夜间','review-btn quiet','aria-pressed="'+root.classList.contains('review-dark')+'"')+'</div></div>'+statsHTML(stats)+
+    return '<div class="review-heading"><div><div class="eyebrow">VOCABULARY</div><h1>我的生词本</h1><p>从原文里收词，按记忆进度复习。</p></div><div class="review-heading-actions">'+(screen==='home'?button(mainAction,mainLabel,'review-btn primary'):'')+button('theme',root.classList.contains('review-dark')?'☀ 日间':'☾ 夜间','review-btn quiet','aria-pressed="'+root.classList.contains('review-dark')+'"')+'</div></div>'+
+      (['home','collection'].includes(screen)?'<nav class="vocab-tabs" aria-label="生词本功能">'+
+        [['home','学习计划'],['collection','词卡清单']].map(([key,name])=>button(key,name,'','aria-pressed="'+(screen===key)+'"')).join('')+'</nav>':'')+
+      (screen==='home'?statsHTML(stats):'')+
       '<div class="review-notice" role="status" '+(!notice?'hidden':'')+'>'+esc(notice)+'</div><div class="review-error" role="alert" '+(!error?'hidden':'')+'>'+esc(error)+'</div>';
   }
-  function controls(state){
+  function controls(state,scopeOnly=false){
     const docs=[...(state.docs||[]),...(state.deletedDocs||[])],unique=new Map(docs.map(doc=>[doc.id,doc]));
     for(const card of state.cards||[])if(card.documentId&&!unique.has(card.documentId))unique.set(card.documentId,{id:card.documentId,title:card.documentTitle||'已移除阅读本'});
-    return '<div class="review-controls"><label>学习范围<select data-review-option="book" aria-label="学习范围"><option value="all">全部阅读本 · 汇总学习</option>'+[...unique.values()].map(doc=>'<option value="'+esc(doc.id)+'" '+(options.book===doc.id?'selected':'')+'>'+esc(doc.title)+'</option>').join('')+'</select></label><label>卡片类型<select data-review-option="kind" aria-label="卡片类型">'+[['all','全部词卡'],['word','词汇'],['phrase','短语'],['sentence','句子']].map(([v,t])=>'<option value="'+v+'" '+(options.kind===v?'selected':'')+'>'+t+'</option>').join('')+'</select></label><label>每轮张数<select data-review-option="size" aria-label="每轮张数">'+[10,20,50].map(n=>'<option '+(Number(options.size)===n?'selected':'')+' value="'+n+'">'+n+' 张</option>').join('')+'</select></label><label>每日新卡<select data-review-option="newPerDay" aria-label="每日新卡上限">'+[0,5,10,20,30,50].map(n=>'<option '+(Number(options.newPerDay)===n?'selected':'')+' value="'+n+'">'+(n?n+' 张':'只复习旧卡')+'</option>').join('')+'</select></label></div>';
+    return '<div class="review-controls"><label>学习范围<select data-review-option="book" aria-label="学习范围"><option value="all">全部阅读本 · 汇总学习</option>'+[...unique.values()].map(doc=>'<option value="'+esc(doc.id)+'" '+(options.book===doc.id?'selected':'')+'>'+esc(doc.title)+'</option>').join('')+'</select></label><label>卡片类型<select data-review-option="kind" aria-label="卡片类型">'+[['all','全部词卡'],['word','词汇'],['phrase','短语'],['sentence','句子']].map(([v,t])=>'<option value="'+v+'" '+(options.kind===v?'selected':'')+'>'+t+'</option>').join('')+'</select></label>'+(scopeOnly?'':'<label>每轮张数<select data-review-option="size" aria-label="每轮张数">'+[10,20,50].map(n=>'<option '+(Number(options.size)===n?'selected':'')+' value="'+n+'">'+n+' 张</option>').join('')+'</select></label><label>每日新卡<select data-review-option="newPerDay" aria-label="每日新卡上限">'+[0,5,10,20,30,50].map(n=>'<option '+(Number(options.newPerDay)===n?'selected':'')+' value="'+n+'">'+(n?n+' 张':'只复习旧卡')+'</option>').join('')+'</select></label>')+'</div>';
   }
   function modesHTML(){return '<div class="review-modes" role="group" aria-label="记忆训练方式">'+[
     ['recognize','01','看词忆义','先主动回想，再揭晓释义'],['spell','02','看义拼写','把认识的词，真正写出来'],['context','03','原文填空','回到你读过的那句话']
@@ -87,8 +91,39 @@ export function installReview(){
     const returning=screen!=='home';cancelSpeech();screen='home';currentId=null;shown=false;
     const state=read(),{cards,stats,daily,available}=snapshot(state),resume=session&&(session.queue.length||session.waiting.length);
     const legacy=cards.some(card=>card.review?.legacyEstimated);
-    root.innerHTML=header(state,stats)+controls(state)+modesHTML()+'<div class="review-home-grid"><article class="review-paper review-invitation"><div class="review-paper-kicker">一点回忆，胜过反复浏览</div><h2>'+(stats.total?(available?'今天，巩固一点点。':stats.new?'为下一次记忆留些空间。':'记忆也需要留白。'):'从阅读里，收下第一个词。')+'</h2><p>'+(stats.total?'到期内容先复习，新卡按上限加入。每张词卡保留自己的阅读语境，不因汇总学习而串书。':'在精读页点击单词，或划选短语与句子，它们会在这里汇成你的专属词库。')+'</p><div class="review-plan-count"><strong>'+available+'</strong><span>张可开始学习<small>已为你留出可完成的一小轮</small></span></div><div class="review-home-actions">'+(resume?button('resume','继续未完成的一轮 →','review-btn primary'):button('start',available?'开始本轮学习 →':stats.total?'查看下一次复习':'去书库收词 →','review-btn primary'))+(resume?button('start','按当前设置新开一轮','review-btn'):'')+(stats.total?button('practice','随心练习','review-btn'):'')+'</div>'+(resume?'<p class="review-micro">本轮剩余 '+session.queue.length+' 张，另有 '+session.waiting.length+' 张短时巩固。续学将使用本轮原来的范围和模式。</p>':'')+(stats.nextAt?'<p class="review-micro">最近一次计划：'+esc(when(stats.nextAt))+'</p>':'')+(stats.new&&daily.introduced>=Number(options.newPerDay)?'<p class="review-micro">今日新卡上限已用完；到期复习不受影响，也可选择随心练习。</p>':'')+(stats.blocked?'<p class="review-micro">'+stats.blocked+' 张词卡尚无有效释义，暂不用于背诵。可在知识库查看，或回原书补全。</p>':'')+'</article><aside class="review-plan"><div class="eyebrow">HOW IT WORKS</div><h2>把每次回忆，<br>用在恰好的地方。</h2><ol><li><b>先想，再看</b><p>不急着翻答案，给自己一次真正回忆的机会。</p></li><li><b>如实选择掌握程度</b><p>想不起来选「忘记了」；「有点吃力」仍表示已经想起来。</p></li><li><b>系统安排下次相遇</b><p>忘记的词短时巩固，熟悉的词逐步拉长间隔。</p></li></ol><div class="review-small-stat">今日已学新卡 <b>'+daily.introduced+' / '+Number(options.newPerDay)+'</b></div>'+button('knowledge','浏览总词库 ↗','review-btn quiet')+'</aside></div>'+suspendedHTML(cards,state)+(legacy?'<p class="review-method-note">旧版本未保存准确到期日，相关旧卡已保守纳入待复习。原有笔记与学习记录未删除。</p>':'')+'<p class="review-method-note">采用可解释的间隔复习规则，不预测“记住概率”。语境始终来自你的阅读本。</p>';
+    root.innerHTML=header(state,stats)+controls(state)+modesHTML()+'<div class="review-home-grid"><article class="review-paper review-invitation"><div class="review-paper-kicker">一点回忆，胜过反复浏览</div><h2>'+(stats.total?(available?'今天，巩固一点点。':stats.new?'为下一次记忆留些空间。':'记忆也需要留白。'):'从阅读里，收下第一个词。')+'</h2><p>'+(stats.total?'到期内容先复习，新卡按上限加入。每张词卡保留自己的阅读语境，不因汇总学习而串书。':'在精读页点击单词，或划选短语与句子，它们会在这里汇成你的专属词库。')+'</p><div class="review-plan-count"><strong>'+available+'</strong><span>张可开始学习<small>已为你留出可完成的一小轮</small></span></div><div class="review-home-actions">'+(resume?button('resume','继续未完成的一轮 →','review-btn primary'):button('start',available?'开始本轮学习 →':stats.total?'查看下一次复习':'去书库收词 →','review-btn primary'))+(resume?button('start','按当前设置新开一轮','review-btn'):'')+(stats.total?button('practice','随心练习','review-btn'):'')+'</div>'+(resume?'<p class="review-micro">本轮剩余 '+session.queue.length+' 张，另有 '+session.waiting.length+' 张短时巩固。续学将使用本轮原来的范围和模式。</p>':'')+(stats.nextAt?'<p class="review-micro">最近一次计划：'+esc(when(stats.nextAt))+'</p>':'')+(stats.new&&daily.introduced>=Number(options.newPerDay)?'<p class="review-micro">今日新卡上限已用完；到期复习不受影响，也可选择随心练习。</p>':'')+(stats.blocked?'<p class="review-micro">'+stats.blocked+' 张词卡尚无有效释义，暂不用于背诵。可在词卡清单补全释义。</p>':'')+'</article><aside class="review-plan"><div class="eyebrow">HOW IT WORKS</div><h2>把每次回忆，<br>用在恰好的地方。</h2><ol><li><b>先想，再看</b><p>不急着翻答案，给自己一次真正回忆的机会。</p></li><li><b>如实选择掌握程度</b><p>想不起来选「忘记了」；「有点吃力」仍表示已经想起来。</p></li><li><b>系统安排下次相遇</b><p>忘记的词短时巩固，熟悉的词逐步拉长间隔。</p></li></ol><div class="review-small-stat">今日已学新卡 <b>'+daily.introduced+' / '+Number(options.newPerDay)+'</b></div>'+button('collection','浏览词卡清单 ↗','review-btn quiet')+'</aside></div>'+suspendedHTML(cards,state)+(legacy?'<p class="review-method-note">旧版本未保存准确到期日，相关旧卡已保守纳入待复习。原有笔记与学习记录未删除。</p>':'')+'<p class="review-method-note">采用可解释的间隔复习规则，不预测“记住概率”。语境始终来自你的阅读本。</p>';
     if(returning)scrollStage('.review-heading');
+  }
+  const labels={all:'全部状态',new:'未学',due:'到期',learning:'巩固中',review:'已学',blocked:'待补释义',paused:'已暂停'};
+  function renderCollection(){
+    screen='collection';
+    const state=read();
+    root.innerHTML=header(state)+
+      '<div class="vocab-filter">'+controls(state,true)+
+      '<label>学习状态<select data-card-status>'+Object.entries(labels).map(([key,name])=>'<option value="'+key+'" '+(status===key?'selected':'')+'>'+name+'</option>').join('')+'</select></label>'+
+      '<label>搜索<input type="search" data-card-search placeholder="英文、释义或书名" value="'+esc(search)+'"></label></div>'+
+      '<div class="vocab-count"><span role="status"></span>'+button('home','按所选书目和类型学习 →','review-btn quiet')+'</div><div class="vocab-rows"></div>';
+    renderRows(state);
+  }
+  function renderRows(state=read()){
+    const matches=[],query=search.trim().toLowerCase(),now=Date.now();
+    for(const card of scopeCards(materialCards(state),options).reverse()){
+      const r=scheduleOf(card,now),meaning=meaningOf(card);
+      const stage=r.suspended?'paused':!meaning?'blocked':r.state==='new'?'new':Date.parse(r.dueAt)<=now?'due':r.state;
+      if(status!=='all'&&status!==stage)continue;
+      const origin=source(state,card);
+      if(query&&![card.term,meaning,origin].some(value=>value.toLowerCase().includes(query)))continue;
+      matches.push({card,meaning,stage,origin,r});
+    }
+    root.querySelector('.vocab-count span').textContent=matches.length+' 张词卡';
+    root.querySelector('.vocab-rows').innerHTML=matches.slice(0,visible).map(({card,meaning,stage,origin,r})=>{
+      const detail=meaning?'<p>'+esc(meaning)+'</p>':
+        '<form data-definition="'+esc(card.id)+'"><input name="definition" aria-label="补充释义" required maxlength="300" placeholder="手动补充中文释义"><button class="review-btn">保存</button></form>';
+      return '<article><div><strong lang="en">'+esc(card.term)+'</strong><small>'+typeNames[card.type]+'</small>'+detail+
+        '<small>'+esc(origin)+'</small></div><div><span class="vocab-stage '+stage+'">'+labels[stage]+'</span>'+
+        (['learning','review'].includes(stage)?'<small>'+esc(when(r.dueAt))+'</small>':'')+
+        button('original','回原文 ↗','review-btn quiet','data-id="'+esc(card.id)+'"')+'</div></article>';
+    }).join('')+(matches.length>visible?button('more','再看 30 张'):matches.length?'':'<p>没有匹配的词卡。试试调整筛选，或回到原文收词。</p>');
   }
   function start(practice=false){
     error='';notice='';const {cards}=snapshot(read()),queue=buildQueue(cards,{...options,practice});
@@ -201,6 +236,7 @@ export function installReview(){
   function refresh(){
     if(session&&session.library!==library()){session=null;undo=null;notice='学习空间已切换，本轮已暂停。';renderHome();return;}
     if(screen==='home')renderHome();
+    else if(screen==='collection'){if(!root.querySelector('input:focus'))renderCollection();}
     else if(screen==='study'){
       const card=(read().cards||[]).find(item=>item.id===currentId);
       if(!card||stamp(card)!==fingerprint){notice='当前词卡的复习进度已更新，已重新核对队列。';next();}
@@ -219,7 +255,10 @@ export function installReview(){
     const gradeButton=event.target.closest('[data-review-rating]');if(gradeButton){grade(gradeButton.dataset.reviewRating);return;}
     const target=event.target.closest('[data-review-action]');if(!target||target.disabled)return;
     const action=target.dataset.reviewAction;
-    if(action==='start')start();else if(action==='practice')start(true);else if(action==='resume'){notice='';error='';next();}
+    if(action==='collection'){renderCollection();scrollStage('.review-heading');}
+    else if(action==='more'){visible+=30;renderRows();}
+    else if(action==='original')window.dispatchEvent(new CustomEvent('scribe-open-card',{detail:{cardId:target.dataset.id}}));
+    else if(action==='start')start();else if(action==='practice')start(true);else if(action==='resume'){notice='';error='';next();}
     else if(action==='home'){saveSession();renderHome();}else if(action==='reveal')reveal();else if(action==='forgot')reveal(true);
     else if(action==='hint'){contextHint=true;renderCard();}else if(action==='undo')undoLast();else if(action==='speak')speak();
     else if(action==='knowledge')navigate('knowledge');else if(action==='source'){cancelSpeech();window.dispatchEvent(new CustomEvent('scribe-open-card',{detail:{cardId:currentId}}));}
@@ -231,11 +270,23 @@ export function installReview(){
     }else if(action==='check-wait')next();else if(action==='theme'){const enabled=root.classList.toggle('review-dark');try{localStorage.setItem('scribe-review-theme',enabled?'dark':'light');}catch{}target.textContent=enabled?'☀ 日间':'☾ 夜间';target.setAttribute('aria-pressed',String(enabled));}
   });
   function saveOptions(){const state=read();state.settings={...state.settings,review:{...options}};if(writeState(state))emit();}
-  root.addEventListener('change',event=>{const select=event.target.closest('[data-review-option]');if(!select)return;const name=select.dataset.reviewOption;options[name]=['size','newPerDay'].includes(name)?Number(select.value):select.value;saveOptions();renderHome();});
-  root.addEventListener('input',event=>{if(event.target.id==='reviewTyping')typed=event.target.value;});
-  root.addEventListener('submit',event=>{if(event.target.matches('[data-review-form]')){event.preventDefault();reveal();}});
+  root.addEventListener('change',event=>{if(event.target.matches('[data-card-status]')){status=event.target.value;visible=30;renderRows();return;}
+    const select=event.target.closest('[data-review-option]');if(!select)return;const name=select.dataset.reviewOption;options[name]=['size','newPerDay'].includes(name)?Number(select.value):select.value;saveOptions();visible=30;if(screen==="collection")renderCollection();else renderHome();});
+  root.addEventListener('input',event=>{if(event.target.id==='reviewTyping')typed=event.target.value;
+    if(event.target.matches('[data-card-search]')){search=event.target.value;visible=30;renderRows();}});
+  root.addEventListener('submit',event=>{if(event.target.matches('[data-definition]')){
+      event.preventDefault();
+      const state=read(),card=state.cards.find(item=>item.id===event.target.dataset.definition);
+      const value=event.target.elements.definition.value.trim();
+      if(!card||meaningOf(card)){notice='词卡已更新，请查看最新释义。';renderCollection();return;}
+      if(!value)return;
+      Object.assign(card,{translation:value,meaning:value,definitionSource:'manual'});
+      delete card.lookupFailed;delete card.lookupError;
+      if(writeState(state)){emit();notice='释义已保存，可以开始学习。';}renderCollection();return;
+    }
+    if(event.target.matches('[data-review-form]')){event.preventDefault();reveal();}});
   document.addEventListener('keydown',event=>{
-    if(!active()||event.repeat||document.querySelector('.modal.show,dialog[open]')||event.target.closest?.('input,textarea,select,[contenteditable="true"]'))return;
+    if(!active()||!['study','summary','waiting'].includes(screen)||event.repeat||document.querySelector('.modal.show,dialog[open]')||event.target.closest?.('input,textarea,select,[contenteditable="true"]'))return;
     if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'){event.preventDefault();undoLast();return;}
     if(event.ctrlKey||event.metaKey||event.altKey)return;
     if(event.code==='Space'&&screen==='study'&&!shown&&effectiveMode(sessionCard())==='recognize'){event.preventDefault();reveal();}
@@ -251,6 +302,10 @@ export function installReview(){
   setInterval(()=>{if(!active())return;if(screen==='waiting'&&session.waiting.some(item=>item.at<=Date.now()))next();else if(screen==='study')refresh();},15_000);
   hydrate();try{root.classList.toggle('review-dark',localStorage.getItem('scribe-review-theme')==='dark');}catch{}
   renderHome();
-  window.__scribeReview={refresh,start:()=>start(),updateDashboard,getSession:()=>session?copy(session):null};
+  window.addEventListener('scribe-cards-updated',()=>{if(active()&&['home','collection'].includes(screen))refresh();});
+  window.__scribeReview={refresh,openCollection(){
+    options.book='all';options.kind='all';search='';status='all';visible=30;notice='';error='';
+    cancelSpeech();screen='collection';navigate('review');renderCollection();
+  },start:()=>start(),updateDashboard,getSession:()=>session?copy(session):null};
   updateDashboard();
 }

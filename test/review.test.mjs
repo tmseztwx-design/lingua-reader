@@ -161,3 +161,14 @@ test('book titles and glosses cannot leak the spelling answer before checking',t
   root.querySelector('#reviewTyping').value='knowledge';root.querySelector('form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
   assert.equal(root.querySelector('[data-review-rating="good"]').disabled,false);
 });
+
+test('the collection finds missing definitions and a manual repair makes the card learnable',t=>{
+  const {dom,w,root,click,read}=boot([card('x',{meaning:'正在查询',lookupFailed:true}),card('a')]);t.after(()=>dom.window.close());
+  click('collection');
+  const search=root.querySelector('[data-card-search]');
+  search.value='AGENCY';search.dispatchEvent(new w.Event('input',{bubbles:true}));
+  assert.equal(root.querySelectorAll('.vocab-rows article').length,1);
+  const form=root.querySelector('[data-definition]');form.elements.definition.value='能动性';form.requestSubmit();
+  assert.equal(read().cards[0].translation,'能动性');
+  click('home');click('start');click('reveal');assert.equal(root.querySelector('#answerMeaning').textContent,'能动性');
+});

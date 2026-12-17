@@ -177,3 +177,20 @@ test('trashing or permanently removing a book does not reassign or discard its s
   assert.equal(read().cards[0].documentId,'a');assert.match(w.document.querySelector('#klist .source').textContent,/Removed book/);
   nav('review');w.document.querySelector('[data-review-action="start"]').click();assert.match(w.document.querySelector('#reviewSource').textContent,/Removed book/);
 });
+
+test('dragging a single word saves its sentence and opens the cross-book collection',async t=>{
+  const {dom,w,read,word}=await boot(workspace([book('a','One','Knowledge helps us learn.')]));
+  t.after(()=>dom.window.close());
+  const range=w.document.createRange();range.selectNodeContents(word('knowledge'));
+  w.getSelection().addRange(range);
+  w.document.dispatchEvent(new w.MouseEvent('mouseup',{bubbles:true}));await tick();
+  assert.equal(read().cards[0].type,'word');assert.match(read().cards[0].context,/helps us learn/);
+  word('knowledge').click();assert.equal(read().cards.length,1);
+  w.document.querySelector('#captureKnowledge').click();
+  assert.match(w.document.querySelector('#review.active .vocab-rows').textContent,/Knowledge/);
+});
+test('the word example keeps figure references intact and skips unrelated substrings',async t=>{
+  const {dom,word,read}=await boot(workspace([book('a','One','A partial view. Art appears in Fig. 5 in the guide. Next item.')]));
+  t.after(()=>dom.window.close());word('art').click();
+  assert.equal(read().cards[0].example,'Art appears in Fig. 5 in the guide.');
+});
