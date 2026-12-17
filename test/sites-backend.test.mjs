@@ -950,3 +950,49 @@ test('review articles use the configured model and retry missing terms once',asy
   }}),/完整性检查/);
   assert.equal(calls,4);
 });
+
+test('registered PDF text survives repeated layout failures, permits translation and only exports to its owner',async t=>{
+  const f=fixture(t),root=await owner(f),other=await user(f,root,'separate-case-user');
+  const {token,sessionId}=(await f.call('scribe-mobile-upload',{action:'create'},root)).data;
+  const file={name:'page.jpg',mime:'image/jpeg',size:5,clientId:crypto.randomUUID()};
+  const call=(action,extra={})=>f.call('scribe-mobile-upload',{action,token,...extra});
+  assert.equal((await call('prepare',{manifest:{files:[file],originals:[]}})).status,200);
+  const {fileId,uploadUrl}=(await call('sign',{...file,order:0})).data;
+  await post(f.worker,f.env,uploadUrl+'&action=start','POST');
+  await post(f.worker,f.env,uploadUrl+'&part=1','PUT','image',{'x-content-sha256':await hash('image')});
+  await post(f.worker,f.env,uploadUrl+'&action=complete','POST');
+  const textLayer=['The source text remains visible even before translation.'];
+  assert.equal((await call('register',{fileId,textLayer})).status,200);
+  await call('register',{fileId,textLayer:['A stale upload should not replace a saved draft.']});
+  assert.equal((await call('complete')).status,200);
+  const get=()=>f.env.DB.raw.prepare('SELECT * FROM upload_files WHERE id=?').get(fileId);
+  assert.equal(get().ocr_stage,'review');
+  const library=f.env.DB.raw.prepare('SELECT library_id FROM upload_sessions WHERE id=?').get(sessionId).library_id;
+  f.env.OPENAI_API_KEY='test-only';
+  const step=output_text=>workOne(f.env,library,sessionId,{fetcher:async()=>Response.json({output_text})});
+  for(let i=0;i<5&&get().ocr_stage!=='translate';i++){
+    f.env.DB.raw.prepare('UPDATE upload_files SET retry_at=0 WHERE id=?').run(fileId);
+    await step('invalid JSON');
+  }
+  assert.equal(get().ocr_stage,'translate');
+  await step('["译文完成前也能阅读原文。"]');
+  assert.equal(get().ocr_status,'error');
+  assert.equal((await call('status')).data.bilingualReady,false);
+  const saved=await (await f.env.BUCKET.get(get().result_path)).json();
+  assert.equal(saved.layoutFallback,true);assert.equal(saved.text,textLayer[0]);
+  assert.equal(saved.paragraphs[0].translation,'译文完成前也能阅读原文。');
+  const exportData=async key=>(await f.call('scribe-queue',{action:'layoutCases'},key)).data.cases;
+  assert.deepEqual(await exportData(other.token),[]);
+  const cases=await exportData(root);assert.equal(cases.length,1);
+  assert.equal(cases[0].paragraphs[0].text,textLayer[0]);assert.ok(cases[0].attempts>=2);
+});
+test('partial translations are retained at their positions while only missing text is retried',async t=>{
+  const f=fixture(t);await owner(f);f.env.OPENAI_API_KEY='test-only';
+  const library=f.env.DB.raw.prepare('SELECT library_id FROM accounts').get().library_id;
+  const first=await translateResult(f.env,library,{paragraphs:[{text:'Keep the premise.'},{text:'State the claim.'}]},'test',{fetcher:async()=>Response.json({output_text:'["保留前提。",""]'})});
+  assert.equal(first.paragraphs[0].translation,'保留前提。');
+  const second=await translateResult(f.env,library,first,'test',{fetcher:async(_,options)=>{
+    assert.doesNotMatch(options.body,/Keep the premise/);return Response.json({output_text:'["提出论点。"]'});
+  }});
+  assert.deepEqual(second.paragraphs.map(p=>p.translation),['保留前提。','提出论点。']);
+});

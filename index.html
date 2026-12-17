@@ -1276,7 +1276,8 @@ function books(){var a=state.docs.filter(function(d){return state.filter==="all"
       var transNote=storageWarning?'<div class="source-trans-note failed">'+escapeHtml(storageWarning)+'</div>':'';
       var structurePending=sitesBook&&isImage(page)&&paragraphs.length&&(!page.layoutVersion||page.layoutVersion<3);
       var draftNote=localDraft?'<p class="source-trans-note">此页已恢复为可选读的英文初稿，可对照原图核对。云端审校和中文译文可继续生成。</p>':'';
-      if(structurePending)draftNote+='<p class="source-trans-note" role="status">此页的章节标题与内容框尚未完成原图结构核验，当前显示保留稿。'+(pageBusy?'正在队列中处理，完成后自动更新。':'请使用下方“按新规范整理全书”继续校正。')+'</p>';
+      if(page.layoutFallback)draftNote+='<p class="source-trans-note">原图结构待复核。以下保留已有文字，读到疑问处可对照原图。</p>';
+      else if(structurePending)draftNote+='<p class="source-trans-note" role="status">此页的章节标题与内容框尚未完成原图结构核验，当前显示保留稿。'+(pageBusy?'正在队列中处理，完成后自动更新。':'请使用下方“按新规范整理全书”继续校正。')+'</p>';
       if(unfinished){
         var readyCount=pages.filter(function(p){return p.ocrStatus==='complete'&&p.ocrStage==='bilingual';}).length;
         var pendingErrors=pages.filter(function(p){return p.ocrStatus==='error';});
@@ -1686,7 +1687,7 @@ body.immersive #immersiveBadge{display:block}
     var nightBtn=document.createElement('button');nightBtn.className='button secondary small';nightBtn.id='nightToggle';nightBtn.type='button';nightBtn.textContent='夜间';
     var anchor=document.getElementById('immersiveToggle')||document.getElementById('end');
     top.insertBefore(nightBtn,anchor||null);top.insertBefore(fontWrap,nightBtn);
-    var fontMinus=fontWrap.querySelector('#fontMinus'),fontPlus=fontWrap.querySelector('#fontPlus');
+    var fontMinus=fontWrap.querySelector('#fontMinus'),fontPlus=fontWrap.querySelector('#fontPlus');if(!fontMinus||!fontPlus)return;
     function applyFont(){
       if(fontIndex===null){reader.classList.remove('fs-custom');reader.style.removeProperty('--reader-fs');}
       else{reader.classList.add('fs-custom');reader.style.setProperty('--reader-fs',fontSizes[fontIndex]+'px');}

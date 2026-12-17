@@ -160,3 +160,32 @@ test('reviewed boundaries stay aligned while true absolute-value bars survive OC
   const layout=arrangeReadingPage(paragraphs,{reviewed:true});
   assert.deepEqual(layout.content.map(block=>block.text),paragraphs.map(block=>block.text));
 });
+
+import {extractPdfText} from '../src/pdf-text.js';
+import {paragraphsFromPage} from '../src/ocr-paragraphs.js';
+test('digital PDF keeps word gaps and separates columns without trusting broken glyphs',()=>{
+  const item=(str,x,width)=>({str,transform:[1,0,0,1,x,50],width,height:10});
+  const lines=extractPdfText([item('A clear',0,20),item('claim',24,20),item('Reasons for the claim',300,100)]);
+  assert.deepEqual(lines,['A clear claim','Reasons for the claim']);
+  assert.deepEqual(extractPdfText([item('A broken glyph is shown here �',0,50)]),[]);
+});
+test('OCR stage titles and individual criteria survive one text region',()=>{
+  const blocks=paragraphsFromPage({text:'Stage 3 Revising\n☆ Check the wording.\n☆ Check the sources.'});
+  const view=arrangeReadingPage(blocks);
+  assert.equal(view.content[0].kind,'heading');assert.equal(view.content[1].items.length,2);
+});
+test('chapter opener, lettered alternatives and captions retain their order',()=>{
+  const blocks=['CHAPTER 1','CRITICAL THINKING','a. First option.','b. Second option.','Fig. 5 A circular pattern'].map(text=>({text}));
+  const view=arrangeReadingPage(blocks);
+  assert.deepEqual(view.content.map(b=>b.kind),['chapter-label','title','list-group','caption']);
+  assert.equal(view.content[2].items[1].text,'b. Second option.');
+});
+
+test('review preserves the identity of repeated examples with different translations',()=>{
+  const previous=[{sourceIndex:3,text:'A claim.',translation:'一项主张。'},{sourceIndex:7,text:'A claim.',translation:'一项索赔。'}];
+  const view=validatePageLayout(JSON.stringify(previous.map(({text})=>({kind:'paragraph',text}))),'A claim. A claim.',previous);
+  assert.deepEqual(view.paragraphs.map(p=>[p.sourceIndex,p.translation]),[[3,'一项主张。'],[7,'一项索赔。']]);
+});
+test('standalone logical symbols survive the fallback renderer',()=>{
+  assert.equal(arrangeReadingPage([{text:'∴'}]).content[0].text,'∴');
+});

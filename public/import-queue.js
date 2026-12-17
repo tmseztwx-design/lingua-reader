@@ -553,7 +553,7 @@
       function report(progress){
         if(visible())showJourney(progress);
       }
-      hintText.textContent='原件已保存至云端，可在书库查看双语转换进度。';
+      hintText.textContent='原件已保存至云端。已有正文的页面可从书库打开阅读。';
       showSelectionStatus('整批原件已保存。现在可以继续导入其他文献。');
       report({total:total,counts:[total,0,0,0],message:'原件已保存，正在云端生成双语文献。'});
       cloud.library.sync().catch(function(){});

@@ -58,3 +58,7 @@ pnpm check
 ```
 
 真实云端验收另运行 `node test/cloud-live.mjs`；它需要已部署的 Enter Cloud。Docker 构建与真实手机扫码也须分别在可用环境中验证。
+
+## 分页阅读与生词本
+
+支持 100 MiB 传输对象，更大的 PDF 仍可拆分。已识别页面可在全书翻译完成前打开。部署前应用 drizzle 迁移，包含 0002_layout_cases。参见[语义排版与回放](docs/reading-layout-standard.md)和[生词本阅读复习](docs/review-experience.md)。

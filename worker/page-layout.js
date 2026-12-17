@@ -41,13 +41,19 @@ export function validatePageLayout(answer, draft, previous = [], plan = null, {a
     return {text:'',paragraphs:[],blank:true,layoutVersion:READING_LAYOUT_VERSION,layoutPlan:plan};
   }
   if (!Array.isArray(blocks) || !blocks.length || blocks.length > 500) fail('原页审校没有返回完整的阅读块。',502);
-  const translations = new Map(previous.map((block,index) => [cleanReadingText(block.text,block.kind),{...block,sourceIndex:block.sourceIndex??index}]));
+  // Repeated headings and examples can have different notes and translations.
+  const translations=new Map();
+  previous.forEach((block,index)=>{
+    const key=cleanReadingText(block.text,block.kind);
+    if(!translations.has(key))translations.set(key,[]);
+    translations.get(key).push({...block,sourceIndex:block.sourceIndex??index});
+  });
   const usedIndices=new Set();
   let nextIndex=previous.reduce((max,block,index)=>Math.max(max,(block.sourceIndex??index)+1),0);
   const normalized = blocks.map(normalizeBlock).filter(Boolean);
   let paragraphs = cleanReadingParagraphs(normalized.map(block => {
     const text = block.kind==='table'?cleanReadingText(block.text,'table'):['title','heading','exercise'].includes(block.kind)?cleanHeadingText(block.text):block.text.trim();
-    const known = translations.get(cleanReadingText(text,block.kind));
+    const known = translations.get(cleanReadingText(text,block.kind))?.shift();
     const metadata=readingMetadata(block);
     if(block.kind==='diagram'&&!metadata.diagram)fail('结构图的节点或连线不完整，已保留原稿。',502);
     if(block.kind==='diagram'){

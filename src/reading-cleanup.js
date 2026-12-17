@@ -2,7 +2,7 @@
 export function cleanReadingText(value, kind = 'paragraph') {
   if (kind === 'table') return String(value || '').replace(/^\n+|\n+$/g,'');
   let text = String(value || '').replace(/[\u00ad\u200b\ufeff]/g,'').trim();
-  if (!/[\p{L}\p{N}]/u.test(text)) return '';
+  if (!/[\p{L}\p{N}]/u.test(text)&&!/[∴∵∃∀⇔⇒→↔≤≥≠∑]/u.test(text)) return '';
   const formula=/[=<>±×÷]/u.test(text)||/\|\S[^|\n]{0,18}\S?\|/u.test(text);
   if (!formula) {
     text = text.replace(/^[|¦│┃]+\s*(?:1\s+)?(?=\d{1,3}[.)]\s)/u,'')

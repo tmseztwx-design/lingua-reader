@@ -255,6 +255,7 @@ export async function workOne(env,library,onlySession,{timeout=25000,fetcher}={}
       const draft=/^NO_TEXT$/i.test(result.text)?'':result.text;
       result.paragraphs=cleanReadingParagraphs(splitParagraphs(draft).map(text=>({text,translation:''})));
       if(!result.paragraphs.length&&next!=='review')fail('这一页没有可阅读的正文，请检查原件。',422);
+      if(!result.paragraphs.length&&prior?.text)fail('本次未恢复更多文字，已保留已有初稿。',502);
       result.text=result.paragraphs.map(block=>block.text).join('\n\n');
     }else if(['review','layout',FORMAT_RECOVERY_STAGE].includes(stage)){
       const compact=stage===FORMAT_RECOVERY_STAGE;
@@ -448,7 +449,7 @@ export async function studyAction(env,account,body,{fetcher}={}){
     const translated=await translateResult(env,library,result,file.session_id,{fetcher});
     const path=`results/${library}/${file.id}/${id()}.json`;
     await writeObject(env,path,translated);
-    const complete=!['review','layout'].includes(file.ocr_stage)&&!translated.paragraphs.some(needsChineseTranslation);
+    const complete=file.ocr_stage==='translate'&&!translated.layoutFallback&&!translated.paragraphs.some(needsChineseTranslation);
     const updated=await run(env,`UPDATE upload_files SET result_path=?,ocr_stage=CASE WHEN ? THEN 'complete' ELSE ocr_stage END,
       ocr_status=CASE WHEN ? THEN 'complete' ELSE ocr_status END,ocr_error=CASE WHEN ? THEN '' ELSE ocr_error END
       WHERE id=? AND result_path=? AND ocr_status IN ('complete','error') AND lease_id IS NULL`,path,Number(complete),Number(complete),Number(complete),file.id,file.result_path);

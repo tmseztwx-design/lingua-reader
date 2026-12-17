@@ -41,8 +41,8 @@ export async function callFunction(name, body) {
   // The former backend returned whole books in a single request. Sites sends bounded
   // pages; assemble every cursor before applying state, without any 1,000-row cap.
   if(name==='scribe-library'&&body.action==='sync'){
-    let cursor=data.entryCursor;
-    while(cursor!==null&&cursor!==undefined){const part=await apiPage('library-entries',{cursor,knownEntries:body.knownEntries,libraryKey:token,expectedAccountId});data.entries.push(...part.entries);cursor=part.nextCursor;}
+    let cursor=data.entryCursor;const visited=new Set();
+    while(cursor!==null&&cursor!==undefined){if(visited.has(cursor))throw new Error('词库分页未推进，请刷新后重试。');visited.add(cursor);const part=await apiPage('library-entries',{cursor,knownEntries:body.knownEntries,libraryKey:token,expectedAccountId});data.entries.push(...part.entries);cursor=part.nextCursor;}
     for(const document of data.documents||[]){
       if(document.pagesCursor===undefined)continue;
       let page=document.pagesCursor;const seen=new Set();
@@ -54,7 +54,7 @@ export async function callFunction(name, body) {
     }
   }
   if(name==='scribe-mobile-upload'&&body.action==='results'){
-    let cursor=data.nextCursor;while(cursor!==null&&cursor!==undefined){const part=await callFunction(name,{...body,cursor});data.files.push(...part.files);cursor=part.nextCursor;}data.nextCursor=null;
+    let cursor=data.nextCursor;const visited=new Set();while(cursor!==null&&cursor!==undefined){if(visited.has(cursor))throw new Error('文献分页未推进，原件已保留。');visited.add(cursor);const part=await callFunction(name,{...body,cursor});data.files.push(...part.files);cursor=part.nextCursor;}data.nextCursor=null;
   }
   if(name==='scribe-mobile-upload'&&['remove','removeById'].includes(body.action)&&data.remaining){return callFunction(name,body);}
   return data;

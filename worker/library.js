@@ -64,7 +64,7 @@ export async function documentPages(env,account,sessionId,cursor,origin){
   const files=await rows(env,"SELECT * FROM upload_files WHERE session_id=? AND role='page' AND uploaded_at IS NOT NULL ORDER BY queue_order LIMIT 20 OFFSET ?",sessionId,page);
   const sourcePages=await Promise.all(files.map(async file=>{
     const result=await readObject(env,file.result_path,{text:'',paragraphs:[]});
-    return {id:'cloud-'+file.id,order:file.queue_order+1,name:file.name,type:file.mime,url:await signedFile(env,file,account,origin),text:result.paragraphs?.length?'':result.text||'',paragraphs:result.paragraphs||[],ocrStatus:file.ocr_status,ocrStage:file.ocr_stage,blank:result.blank===true,layoutVersion:result.layoutVersion||0,textSource:result.source||'',error:file.ocr_error,sourceFileId:file.id,pageIndex:file.queue_order,cloud:true};
+    return {id:'cloud-'+file.id,order:file.queue_order+1,name:file.name,type:file.mime,url:await signedFile(env,file,account,origin),text:result.paragraphs?.length?'':result.text||'',paragraphs:result.paragraphs||[],ocrStatus:file.ocr_status,ocrStage:file.ocr_stage,blank:result.blank===true,layoutVersion:result.layoutVersion||0,layoutFallback:result.layoutFallback===true,textSource:result.source||'',error:file.ocr_error,sourceFileId:file.id,pageIndex:file.queue_order,cloud:true};
   }));
   const originals=page===0?await rows(env,"SELECT source_info FROM upload_files WHERE session_id=? AND role='original' ORDER BY queue_order",sessionId):[];
   const info=originals.map(row=>JSON.parse(row.source_info));
