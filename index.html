@@ -1098,7 +1098,9 @@ function books(){var a=state.docs.filter(function(d){return state.filter==="all"
       }
       var paper=q('#paper');if(!paper)return;
       var pages=(document.sourcePages||[]).slice().sort(function(left,right){return (left.order||0)-(right.order||0);});
-      if(sitesDocument(document)&&!bilingualReady(document)){
+      var unfinished=sitesDocument(document)&&!bilingualReady(document);
+      var hasDraft=pages.some(function(p){return p.text||p.paragraphs?.some(function(b){return b.text;});});
+      if(unfinished&&!hasDraft&&!pages.some(function(p){return p.ocrStatus==='error'&&p.url;})){
         preserveOriginalReader();paper.classList.add('source-reader-paper');
         var done=pages.filter(function(page){return page.ocrStage==='bilingual'&&page.ocrStatus==='complete';}).length;
         var failed=pages.filter(function(page){return page.ocrStatus==='error';});
@@ -1241,7 +1243,10 @@ function books(){var a=state.docs.filter(function(d){return state.filter==="all"
           (translation?'<button class="trans-btn src-trans-btn" type="button" data-src-trans="'+id+'" aria-expanded="false">⌄ 显示译文</button><div class="trans src-trans" id="'+id+'">'+translation+'</div>':'')+'</'+outer+'>';
       }
       function readingBlocks(paragraphs){
-        var layout=window.__scribeArrangeReadingPage?.(paragraphs,{pages:pages,pageIndex:index,reviewed:page.layoutVersion>=3})||{content:paragraphs,headings:[],marginalia:[]};
+        var layout;
+        try{layout=window.__scribeArrangeReadingPage?.(paragraphs,{pages:pages,pageIndex:index,reviewed:page.layoutVersion>=3});}
+        catch(error){console.warn('本页已改用原始段落显示。');}
+        if(!layout||!layout.content?.length&&!layout.notes?.length)layout={content:paragraphs.map(function(p){return Object.assign({},p,{kind:'paragraph'});}),headings:[],marginalia:[]};
         var outline=layout.headings.length>1?'<details class="src-outline"><summary>本页目录</summary>'+layout.headings.map(function(heading){
           return '<button type="button" data-source-outline="srcBlock'+heading.sourceIndex+'">'+escapeHtml(heading.text)+'</button>';
         }).join('')+'</details>':'';
@@ -1249,7 +1254,7 @@ function books(){var a=state.docs.filter(function(d){return state.filter==="all"
           if(block.kind==='box-group')return '<aside class="src-box src-box-'+escapeHtml(block.boxRole)+'" aria-label="原文内容框">'+block.items.map(renderReadingBlock).join('')+'</aside>';
           if(block.kind!=='list-group')return paragraphBlock(block,index);
           var tag=block.listType==='number'?'ol':'ul';
-          return '<'+tag+' class="src-reading-list">'+block.items.map(paragraphBlock).join('')+'</'+tag+'>';
+          return '<'+tag+' class="src-reading-list src-list-'+escapeHtml(block.listType)+'">'+block.items.map(paragraphBlock).join('')+'</'+tag+'>';
         }
         var content=layout.content.map(renderReadingBlock).join('');
         var marginalia=layout.marginalia.length?'<details class="src-marginalia"><summary>原页页眉、页脚与待核对文字</summary>'+layout.marginalia.map(paragraphBlock).join('')+'</details>':'';
@@ -1258,13 +1263,13 @@ function books(){var a=state.docs.filter(function(d){return state.filter==="all"
         return '<div class="reading-flow">'+running+outline+content+notes+marginalia+'</div>';
       }
       var paragraphs=paragraphsOf(page),pageBusy=page.ocrStatus?['pending','retry','processing'].includes(page.ocrStatus):document.processingState==='processing';
-      var localDraft=page.textSource==='local-ocr';
+      var localDraft=['local-ocr','local-ocr-assist','pdf-text'].includes(page.textSource);
       var cloudClient=window.__scribeCloud,sitesBook=cloudClient?.provider==='sites'&&document.cloudSessionId;
       var readable=pages.filter(function(item){return Boolean(item.text||(item.paragraphs||[]).some(function(block){return block&&block.text;}));}).length;
       var reading=paragraphs.length?readingBlocks(paragraphs):'<p class="para source-no-text">'+(page.blank?'原页经核对为空白页。':pageBusy?'此页正文尚在处理，可以先查看原图。':'此页还没有英文正文。')+'</p>';
       var original=!page.url?'<div class="source-file-fallback"><b>第 '+(index+1)+' 页原件暂缺</b><span>'+escapeHtml(page.name)+' 尚未找到。</span></div>':isImage(page)?'<img src="'+escapeHtml(page.url)+'" alt="第 '+(index+1)+' 页：'+escapeHtml(page.name)+'" id="sourcePageImage">':'<div class="source-file-fallback"><b>'+escapeHtml(page.name)+'</b><a href="'+escapeHtml(page.url)+'" target="_blank" rel="noopener">打开原文件</a></div>';
       var canReformat=sitesBook&&page.sourceFileId&&isImage(page)&&paragraphs.length&&!pageBusy;
-      var outdatedLayout=sitesBook&&pages.some(function(item){return item.sourceFileId&&isImage(item)&&item.paragraphs?.length&&(!item.layoutVersion||item.layoutVersion<3);});
+      var outdatedLayout=sitesBook&&pages.some(function(item){return item.sourceFileId&&isImage(item)&&item.paragraphs?.length&&(!item.layoutVersion||item.layoutVersion<4);});
       var layoutAction=canReformat?'<div class="source-layout-actions"><button class="button secondary small" type="button" data-reformat-page>'+(localDraft?'云端审校并翻译':'按原图重新排版')+'</button><span class="tiny muted" data-layout-status role="status"></span></div>':
         (pageBusy&&paragraphs.length?'<p class="tiny muted">正在审校或翻译此页，期间可以继续阅读。</p>':'');
       if(outdatedLayout)layoutAction+='<div class="source-layout-actions"><button class="button secondary small" type="button" data-reformat-book>按新规范整理全书</button><span class="tiny muted" data-book-layout-status role="status">识别章节、内容框、表格和图示；保留原件与已有学习记录。</span></div>';
@@ -1272,6 +1277,15 @@ function books(){var a=state.docs.filter(function(d){return state.filter==="all"
       var structurePending=sitesBook&&isImage(page)&&paragraphs.length&&(!page.layoutVersion||page.layoutVersion<3);
       var draftNote=localDraft?'<p class="source-trans-note">此页已恢复为可选读的英文初稿，可对照原图核对。云端审校和中文译文可继续生成。</p>':'';
       if(structurePending)draftNote+='<p class="source-trans-note" role="status">此页的章节标题与内容框尚未完成原图结构核验，当前显示保留稿。'+(pageBusy?'正在队列中处理，完成后自动更新。':'请使用下方“按新规范整理全书”继续校正。')+'</p>';
+      if(unfinished){
+        var readyCount=pages.filter(function(p){return p.ocrStatus==='complete'&&p.ocrStage==='bilingual';}).length;
+        var pendingErrors=pages.filter(function(p){return p.ocrStatus==='error';});
+        var recoveryPages=pendingErrors.filter(function(p){return isImage(p)&&!p.text&&!p.paragraphs?.length&&p.ocrStage==='transcribe';});
+        draftNote='<div class="src-progress"><span role="status" data-bilingual-progress>双语已就绪 '+readyCount+' / '+document.pages+' 页 · '+(pendingErrors.length?pendingErrors.length+' 页待处理':'可先阅读已有正文')+'</span>'+
+          (pendingErrors.length?'<button class="button secondary small" data-resume-import>继续处理</button>':'')+
+          (recoveryPages.length?'<button class="button secondary small" data-restore-import>从原图恢复文字</button>':'')+'</div>'+draftNote;
+        if(page.ocrStatus==='error')draftNote+='<p class="source-trans-note">'+escapeHtml(page.error||'原件已保留，可继续处理。')+'</p>';
+      }
       var body='<section class="source-content">'+draftNote+transNote+'<div class="source-reading-text">'+reading+'</div><details class="source-original"'+(!paragraphs.length&&page.url&&!pageBusy?' open':'')+'><summary>查看原始页面 · '+escapeHtml(page.name)+'</summary><div class="source-original-stage">'+original+'</div></details>'+layoutAction+'</section>';
       var thumbs=pages.map(function(item,position){
         var thumb='<button type="button" class="source-thumb '+(position===index?'active':'')+'" data-source-page="'+position+'" aria-label="查看第 '+(position+1)+' 页">'+(!item.url?'待补':isImage(item)?'<img loading="lazy" decoding="async" src="'+escapeHtml(item.url)+'" alt="">':'▤')+'<span>'+ (position+1)+'</span></button>';
@@ -1280,6 +1294,19 @@ function books(){var a=state.docs.filter(function(d){return state.filter==="all"
       }).join('');
       var pager='<button class="button secondary small" type="button" data-source-prev '+(index===0?'disabled':'')+'>← 上一页</button><span class="source-page-position">第 '+(index+1)+' / '+pages.length+' 页</span><button class="button secondary small" type="button" data-source-next '+(index===pages.length-1?'disabled':'')+'>下一页 →</button>';
       paper.innerHTML='<section class="source-reader"><header class="source-reader-head"><div><div class="eyebrow">互动精读文本</div><h1>'+escapeHtml(document.title)+'</h1><p>'+readable+' 页已有英文正文，点击单词或划选语句开始精读。</p></div><span class="source-page-count">共 '+pages.length+' 页</span></header><div class="source-viewer"><div class="source-page-tools source-page-tools-top">'+pager+'</div><div class="source-page-stage">'+body+'</div><div class="source-page-tools">'+pager+'<button class="button secondary small" type="button" data-source-reorder>'+(reorderMode?'完成调序':'调整顺序')+'</button></div><div class="source-thumbs" aria-label="页面缩略图">'+thumbs+'</div></div></section>';
+      if(unfinished){
+        function connectRetry(selector,operation){
+          var control=q(selector,paper);if(!control)return;
+          control.onclick=async function(){
+            control.disabled=true;
+            try{await operation();await cloudClient.library.sync();}
+            catch(e){q('[data-bilingual-progress]',paper).textContent=e.message;}
+            finally{control.disabled=false;}
+          };
+        }
+        connectRetry('[data-resume-import]',function(){return cloudClient.library.awaitBatch(null,null,{sessionId:document.cloudSessionId,retryFailed:true});});
+        connectRetry('[data-restore-import]',function(){return cloudClient.library.recoverText(document.cloudSessionId,recoveryPages);});
+      }
       function goPage(next){
         var target=Math.max(0,Math.min(next,pages.length-1));
         updateProgress(document,target);

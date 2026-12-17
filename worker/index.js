@@ -1,3 +1,4 @@
+import {exportCases} from './layout-cases.js';
 import {json,readBody,first,rows,run,query,fail,now,readObject} from './common.js';
 import {accountAction,currentAccount} from './accounts.js';
 import {readBrowserSession,sessionCookie} from './browser-session.js';
@@ -53,6 +54,7 @@ export async function apiRequest(request,env,ctx){
   if(path==='/api/scribe-ai-settings')return json(await aiSettingsAction(env,account,body));
   if(path==='/api/scribe-study')return json(await studyAction(env,account,body));
   if(path==='/api/scribe-ocr'||path==='/api/scribe-queue'){
+    if(body.action==='layoutCases')return json(await exportCases(env,account,body));
     if(body.action==='saveLocalDraft')return json(await saveLocalDraft(env,account,body));
     if(body.action==='retryBook'){
       const session=await first(env,'SELECT id FROM upload_sessions WHERE id=? AND library_id=? AND completed_at IS NOT NULL AND deleted_at IS NULL',String(body.sessionId||''),account.library_id);

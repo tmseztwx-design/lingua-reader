@@ -620,7 +620,7 @@
           var transfers=queue.concat(sources);
           await engine.runUploadPool(transfers,async function(item,index,onProgress){
             var file=await engine.loadFile(item);
-            await cloud.library.upload(cloudSession.token,file,index<queue.length?index:index-queue.length,onProgress,{role:index<queue.length?'page':'original',clientId:item.id,checkpoint:{url:item.resumeUrl,save:async function(url){item.resumeUrl=url;await persist();}}});
+            await cloud.library.upload(cloudSession.token,file,index<queue.length?index:index-queue.length,onProgress,{role:index<queue.length?'page':'original',clientId:item.id,textLayer:item.textLayer,checkpoint:{url:item.resumeUrl,save:async function(url){item.resumeUrl=url;await persist();}}});
           },{concurrency:3,onChange:function(item){
             var summary=engine.uploadSummary(transfers);
             showJourney({total:queue.length,counts:[summary.percent*queue.length/100,0,0,0],message:summary.done+' / '+summary.total+' 项已保存'});

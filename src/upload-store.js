@@ -50,8 +50,8 @@ export async function discardItems(items) {
 }
 export async function saveDraft(scope, items, extra = {}) {
   // Strip DOM nodes, callbacks and live Blobs. Blob keys are durable transactionally.
-  const clean = items.map(({id, blobKey, file, state, source, sourceId, percent, addedAt, seq, resumeUrl}) =>
-    ({id, blobKey, file: metadata(file), state, source, sourceId, percent, addedAt, seq, resumeUrl}));
+  const clean = items.map(({id, blobKey, file, state, source, sourceId, textLayer, percent, addedAt, seq, resumeUrl}) =>
+    ({id, blobKey, file: metadata(file), state, source, sourceId, textLayer, percent, addedAt, seq, resumeUrl}));
   await transaction('drafts', 'readwrite', store => store.put({scope, items: clean, ...extra, updatedAt: Date.now()}));
 }
 export const readDraft = scope => transaction('drafts', 'readonly', store => store.get(scope));
@@ -131,10 +131,10 @@ export async function prepareSelection(files, {existing = 0, onProgress, explode
           sources.push({...staged, sourceId, originalName: file.name, originalSize: file.size, part, parts: count});
         }
         const render = explode || (await import('./pdf-pages.js')).explodePdf;
-        await render(file, onProgress, async (page, number, total) => {
+        await render(file, onProgress, async (page, number, total, textLayer) => {
           if (existing + items.length + total - number + 1 > MAX_PAGES) throw new Error(`单批最多 ${MAX_PAGES} 页，请分批导入。已选文件未提交。`);
           const staged = await stageFile(page);
-          items.push({...staged, sourceId, source: file.name.replace(/\.pdf$/i, '')});
+          items.push({...staged, textLayer, sourceId, source: file.name.replace(/\.pdf$/i, '')});
         });
       }
       if (existing + items.length > MAX_PAGES) throw new Error(`单批最多 ${MAX_PAGES} 页，请分批导入。`);

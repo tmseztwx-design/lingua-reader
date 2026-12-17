@@ -1,5 +1,5 @@
 // Shared contract for the image reviewer and the accessible reading renderer.
-export const READING_LAYOUT_VERSION=3;
+export const READING_LAYOUT_VERSION=4;
 export const readingKinds=new Set(['title','heading','exercise','paragraph','list','quote','caption','table','footnote','header','footer','diagram','figure','callout']);
 export const boxRoles=new Set(['definition','example','objectives','summary','note','warning']);
 export function readingMetadata(block){

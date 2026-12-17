@@ -103,3 +103,9 @@
 #paper .reading-flow .src-figure button{font:inherit;font-size:.8em;color:var(--reading-label);background:var(--reading-soft);border:1px solid var(--reading-rule);border-radius:5px;padding:.5em .8em;margin-top:.7em;cursor:pointer}
 @media(max-width:620px){#paper .reading-flow .src-box{padding:.9em}#paper .reading-flow .src-graph-relations li{grid-template-columns:minmax(0,1fr) 2.8em minmax(0,1fr)}}
 #paper .reading-flow .src-heading h5.para{font-size:1.03em;line-height:1.45}
+.src-progress{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:8px 0 16px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;font-size:13px}
+.src-progress span{flex:1 1 220px}
+.reading-flow .src-list-letter{list-style:none;padding-inline-start:1rem}
+.reading-flow .src-list-letter li::before{content:none}
+.reading-flow .src-list-letter li{padding-inline-start:1.35em;text-indent:-1.35em}
+.reading-flow .src-list-letter li>*{text-indent:0}

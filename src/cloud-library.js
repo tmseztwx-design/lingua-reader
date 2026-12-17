@@ -35,7 +35,7 @@ export function installLibrary(cloud, {betaRequired=true}={}) {
         if(Number.isInteger(result.parallelism)&&result.parallelism>=1&&result.parallelism<=MAX_AI_LANES)parallelism=result.parallelism;
         if(result.blocked)providerUnavailable=true;
         if(result.worked){
-          if(!processingSessions.size)requestSync(7000);
+          requestSync(6000);
         }else{
           const delay=result.retryAfterMs|| (activeWorkers>1?500:2200);
           nextProbeAt=Math.max(nextProbeAt,Date.now()+delay);

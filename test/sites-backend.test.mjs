@@ -15,7 +15,7 @@ import {dictionaryEntry} from '../worker/dictionary.js';
 
 function fixture(t){
   const directory=mkdtempSync(path.join(tmpdir(),'scribe-sites-test-')),DB=sqliteBinding();
-  for (const tag of ['0000_sites_storage','0001_ai_settings']) DB.raw.exec(readFileSync(new URL('../drizzle/'+tag+'.sql',import.meta.url),'utf8'));
+  for (const tag of ['0000_sites_storage','0001_ai_settings','0002_layout_cases']) DB.raw.exec(readFileSync(new URL('../drizzle/'+tag+'.sql',import.meta.url),'utf8'));
   const env={DB,BUCKET:diskBucket(directory),SCRIBE_SIGNING_KEY:'test-only-signing-key-with-32bytes',SITE_OWNER_EMAIL:'owner@test.invalid'};
   const worker=createWorker(()=>new Response('app')),tasks=[];
   const req=async(route,body,headers={})=>worker.fetch(new Request('https://scribe.test'+route,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)}),env,{waitUntil(p){tasks.push(p);}});
@@ -397,7 +397,7 @@ test('whole-book layout upgrade is ownership scoped, idempotent and preserves cu
   const stamp=new Date().toISOString(),sessionId=session.sessionId;
   f.env.DB.raw.prepare("UPDATE upload_sessions SET completed_at=?,file_count=4,ocr_status='complete' WHERE id=?").run(stamp,sessionId);
   for(let n=0;n<4;n++){
-    await f.env.BUCKET.put('result-'+n,JSON.stringify({layoutVersion:n===1?3:0,paragraphs:[{text:'Preserved text.',translation:'保留译文。'}]}));
+    await f.env.BUCKET.put('result-'+n,JSON.stringify({layoutVersion:n===1?4:0,paragraphs:[{text:'Preserved text.',translation:'保留译文。'}]}));
     f.env.DB.raw.prepare("INSERT INTO upload_files(id,session_id,role,queue_order,name,size,mime,storage_path,result_path,uploaded_at,created_at,ocr_status,ocr_stage,lease_id) VALUES(?,?,'page',?,'page.jpg',1,'image/jpeg',?,?,?,?,?,'complete',?)")
       .run('layout-'+n,sessionId,n,'original-'+n,'result-'+n,stamp,stamp,n===2?'processing':n===3?'error':'complete',n===2?'active-lease':null);
   }
@@ -438,13 +438,13 @@ test('image inventory restores a missing photo title on its own page and forces 
   let file=f.env.DB.raw.prepare('SELECT * FROM upload_files WHERE id=?').get(fileId);
   assert.equal(file.ocr_stage,'review');assert.equal(calls,1);
   let saved=JSON.parse(await(await f.env.BUCKET.get(file.result_path)).text());
-  assert.equal(saved.layoutPlan.version,3);assert.equal(saved.paragraphs[0].translation,paragraphs[0].translation);
+  assert.equal(saved.layoutPlan.version,4);assert.equal(saved.paragraphs[0].translation,paragraphs[0].translation);
   await workOne(f.env,library,sessionId,{fetcher});
   file=f.env.DB.raw.prepare('SELECT * FROM upload_files WHERE id=?').get(fileId);
   assert.equal(file.ocr_stage,'translate');assert.equal(calls,2);
   saved=JSON.parse(await(await f.env.BUCKET.get(file.result_path)).text());
   assert.deepEqual(saved.paragraphs.slice(0,2).map(b=>b.text),['CHAPTER 2','BASICS OF ARGUMENTS']);
-  assert.equal(saved.layoutVersion,3);
+  assert.equal(saved.layoutVersion,4);
   assert.equal(saved.paragraphs.find(b=>b.text==='1 Definition of arguments').kind,'heading');
   assert.deepEqual([...new Set(saved.paragraphs.map(b=>b.groupId).filter(Boolean))],['intro','definition']);
   assert.equal(saved.paragraphs[2].translation,'论证在生活中很重要。');

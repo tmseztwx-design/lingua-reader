@@ -1333,7 +1333,7 @@ test('repeated OCR bullet letters are rendered as question bullets, preserving a
   ]);
 });
 
-test('reader waits for the whole Sites book and uses saved translations without translating on open',async()=>{
+test('reader opens before the whole Sites book is ready and uses saved translations without translating on open',async()=>{
   const page={id:'p1',order:1,name:'page.jpg',type:'image/jpeg',url:'/page.jpg',urlAt:Date.now(),ocrStage:'bilingual',ocrStatus:'complete',layoutVersion:3,paragraphs:[{text:'Dogs are mammals.',translation:'狗是哺乳动物。'}]};
   const second={...page,id:'p2',order:2,ocrStage:'translate',ocrStatus:'pending',paragraphs:[{text:'Another paragraph.',translation:'',translationChecked:true}]};
   const book={...seedDoc('bi-book','Bilingual import'),cloudSessionId:'session',processingState:'processing',pages:2,lastPage:0,sourcePages:[page,second]};
@@ -1345,8 +1345,8 @@ test('reader waits for the whole Sites book and uses saved translations without 
   w.document.querySelector('[data-mode="bi"]').click();
   w.dispatchEvent(new w.Event('scribe-reader-open'));
   assert.match(w.document.querySelector('[data-bilingual-progress]').textContent,/1 \/ 2/);
-  assert.equal(w.document.querySelector('#paper .reading-flow'),null);
-  assert.equal(w.document.querySelector('#paper .capture-word'),null);
+  assert.ok(w.document.querySelector('#paper .reading-flow'));
+  assert.ok(w.document.querySelector('#paper .capture-word'));
   assert.deepEqual(requests,[]);
   book.processingState='ready';
   second.ocrStage='bilingual';second.ocrStatus='complete';second.paragraphs[0].translation='另一个段落。';

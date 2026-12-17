@@ -7,7 +7,7 @@ const chapter=/^(?:chapter|part|unit|module)\s+(?:\d+|[ivxlcdm]+|one|two|three|f
 const sectionCue=/^(?:\(?\d{1,2}\)?[.)]?\s+)?(?:definitions? of|introduction(?: to)?|summary(?: of)?|conclusions?|discussion|acknowledg(?:e)?ments?|references|worked example)\b/i;
 const sectionNumber=/^\d{1,2}(?:\.\d{1,2}){1,3}\.?\s+/;
 const numberMarker=/^\(?([0-9]{1,3})[.)]\s+/;
-const bulletMarker=/^[•●◦▪‣*–−-]\s+/;
+const bulletMarker=/^[•●◦▪‣*–−-☆◆▶✓]\s+/;
 const uncertainMarker=/^[§$]\.?\s+/;
 const cleanLabel=cleanHeadingText;
 const words=text=>text.match(/[\p{L}\p{N}]+/gu)||[];
@@ -36,6 +36,9 @@ function classify(block,index,all){
   if(questionableLine(block,index,next))return {...block,kind:'uncertain'};
   if(/^\[(?:页眉|页脚)\]/.test(text))return {...block,kind:'header'};
   if(/^\[脚注\]/.test(text))return {...block,kind:'footnote',text:text.replace(/^\[脚注\]\s*/,'')};
+  if(/^(?:fig(?:ure)?\.?|table)\s+\d+(?:[.:]|\s)/i.test(text)&&text.length<=220)return {...block,kind:'caption'};
+  if(index>0&&chapter.test(all[index-1].text)&&/^[A-Z][A-Z ,&’'—:-]{5,110}$/.test(label))return {...block,kind:'title'};
+  if(/^(?:stage|step|task|activity|exercise)\s+\d{1,2}\b/i.test(label)&&label.length<86&&!endsSentence(label))return {...block,kind:'heading',level:2};
   if(sectionCue.test(label)&&words(label).length<=12&&!endsSentence(label))return {...block,kind:'heading',text:label,level:1};
   if(exercise.test(label))return {...block,kind:'exercise',text:label};
   if(text.length<115&&chapter.test(text))return {...block,kind:'title'};
@@ -149,6 +152,13 @@ export function arrangeReadingPage(paragraphs,options={}){
     block.kind==='heading'&&exercise.test(cleanLabel(block.text))?{...block,kind:'exercise',text:cleanLabel(block.text)}:block);
   // Original-image review determines paragraph boundaries before translation.
   const marked=markLists(classified);
+  // Lettered options keep their literal prefix, including mixed cases.
+  for(let n=0;n<marked.length;n++){
+    const block=marked[n];
+    if(block.kind==='paragraph'&&/^[a-zA-Z][.)]\s+/.test(block.text)&&marked.slice(Math.max(0,n-2),n+3).some(other=>other!==block&&/^[a-zA-Z][.)]\s+/.test(other.text))){
+      marked[n]={...block,kind:'list',listType:'letter'};
+    }
+  }
   const blocks=options.reviewed?marked:reflowWrappedLines(marked),content=[],marginalia=[],headings=[],notes=[];
   // A chapter number and its title often occupy separate lines in scans.
   for(let i=0;i<blocks.length-1;i++){

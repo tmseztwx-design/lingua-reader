@@ -1,3 +1,4 @@
+import {rememberCase} from './layout-cases.js';
 import {generatePassage} from './review-passage.js';
 import {LEGACY_LAYOUT_FORMAT_ERROR,layoutFormatError,parseLayoutJson} from './layout-json.js';
 import {MAX_AI_LANES,plannedLanes,lanesAfterCooldown} from '../src/queue-parallelism.js';
@@ -140,8 +141,15 @@ export async function translateResult(env,library,result,session,{timeout=65000,
   if(!indices.length)return {...result,paragraphs};
   const prompt=TRANSLATE_PROMPT+'\n\n'+indices.map((n,p)=>`${p+1}. ${paragraphs[n].text}`).join('\n\n');
   const translated=parseArray(await requestAI(env,library,prompt,[],{model:settings.textModel,settings,maxOutputTokens:Math.min(12000,Math.max(2048,Math.ceil(size*1.2)+512)),timeout,fetcher,allowFallback}),indices.length);
-  for(const item of translated)if(typeof item!=='string'||!/[\u3400-\u9fff]/.test(item))fail('AI 未返回完整中文译文，已保留原文和已有译文，稍后重试。',502);
-  indices.forEach((n,p)=>{paragraphs[n]={...paragraphs[n],translation:translated[p].trim(),translationChecked:true};});return {...result,paragraphs};
+  let valid=0;
+  indices.forEach((n,p)=>{
+    const value=translated[p];
+    if(typeof value==='string'&&/[\u3400-\u9fff]/.test(value)){
+      paragraphs[n]={...paragraphs[n],translation:value.trim(),translationChecked:true};valid++;
+    }
+  });
+  if(!valid)fail('AI 未返回完整中文译文，已保留原文和已有译文，稍后重试。',502);
+  return {...result,paragraphs};
 }
 // The complete status is published only once every original reading page has
 // reached the final checkpoint, after its translated result was saved.
@@ -217,16 +225,18 @@ export async function workOne(env,library,onlySession,{timeout=25000,fetcher}={}
     const control=await first(env,'SELECT resume_at FROM scribe_ai_queue_control WHERE id=1');
     return {worked:false,parallelism,retryAfterMs:Math.max(0,(control?.resume_at||0)-Date.now())};
   }
-  let assisted=false;
+  let assisted=false,prior;
   try{
     let result=await readObject(env,file.result_path,{text:'',paragraphs:[]}),stage=file.ocr_stage,next='translate';
+    prior=result;
     assisted=result.source==='local-ocr-assist'&&['layout','review',FORMAT_RECOVERY_STAGE].includes(stage);
     if(stage==='transcribe'){
       if(result.source==='local-ocr-assist')result={text:'',paragraphs:[]};
       if(/\.txt$/i.test(file.name)){const object=await env.BUCKET.get(file.storage_path);if(object.size>8*1024**2)fail('文本过大，请分章导入。',413);result.text=(await object.text()).trim();}
       else if(/\.docx$/i.test(file.name)){const object=await env.BUCKET.get(file.storage_path);if(object.size>20*1024**2)fail('DOCX 过大，请分章导入。',413);result.text=await extractDocx(new Uint8Array(await object.arrayBuffer()));}
       else if(file.mime.startsWith('image/')){
-        const combined=await requestAI(env,library,TRANSCRIBE_LAYOUT_PROMPT,[await imagePart(env,file)],{timeout,settings,model:settings.ocrModel,maxOutputTokens:Math.min(12000,4096*2**Math.min(file.attempts-1,2)),fetcher,allowFallback:true,layoutObject:true});
+        const plain=file.attempts>1;
+        const combined=await requestAI(env,library,plain?PROMPT:TRANSCRIBE_LAYOUT_PROMPT,[await imagePart(env,file)],{timeout,settings,model:settings.ocrModel,maxOutputTokens:Math.min(12000,4096*2**Math.min(file.attempts-1,2)),fetcher,allowFallback:true,layoutObject:!plain});
         if(/^\s*(?:\x60\x60\x60(?:json)?\s*)?\{/i.test(combined)){
           try{
             const raw=parseLayoutJson(combined);
@@ -234,7 +244,8 @@ export async function workOne(env,library,onlySession,{timeout=25000,fetcher}={}
             result.text=raw.draft;
             try{result.layoutPlan=validateLayoutPlan(JSON.stringify(raw));}
             catch(error){
-              if(error.layoutIssue!=='box-inventory')throw error;
+              if(!result.text.trim())throw error;
+              await rememberCase(env,library,file,error);
               result.reviewFeedback=error.message;
             }
           }catch(error){fail(error.status?error.message:'图文识别响应不完整，稍后重试。',502);}
@@ -278,7 +289,7 @@ export async function workOne(env,library,onlySession,{timeout=25000,fetcher}={}
           result={...result,boxNeedsRebuild:true};
           next='layout';
         }
-      }else if(compact||stage==='layout'||result.layoutPlan?.version!==READING_LAYOUT_VERSION){
+      }else if(compact||stage==='layout'||![3,READING_LAYOUT_VERSION].includes(result.layoutPlan?.version)){
         const prompt=compact?ENGLISH_LAYOUT_RECOVERY_PROMPT:COMBINED_LAYOUT_PROMPT;
         const plan=await requestAI(env,library,prompt+'\n本页初稿：'+result.text+reviewCorrection(file,result),[await imagePart(env,file)],{timeout,settings,model:settings.reviewModel,maxOutputTokens:Math.min(16000,Math.max(4096,Math.ceil(result.text.length*1.6)+2000)*2**Math.min(file.attempts-1,1)),fetcher,allowFallback:true,layoutObject:true});
         const raw=parseLayoutJson(plan);
@@ -346,11 +357,18 @@ export async function workOne(env,library,onlySession,{timeout=25000,fetcher}={}
     }else if(stage==='translate'){
       result=await translateResult(env,library,result,file.session_id,{timeout,settings,fetcher,maxBlocks:file.attempts>1?12:48,allowFallback:true});next=result.paragraphs.some(needsChineseTranslation)?'translate':BILINGUAL_STAGE;
     }else fail('页面处理阶段无效，请重新排队。',422);
+    if(['review','layout',FORMAT_RECOVERY_STAGE].includes(next)){
+      result.layoutPasses=(prior.layoutPasses||0)+1;
+      if(result.layoutPasses>6)throw Object.assign(new Error('本页结构尚待核对，已保留正文。'),{status:502,layoutIssue:'limit'});
+    }
     const path=`results/${library}/${file.id}/${lease}.json`;await writeObject(env,path,result);
-    const saved=await run(env,'UPDATE upload_files SET result_path=?,ocr_stage=?,ocr_status=?,ocr_error=?,attempts=0,lease_id=NULL,lease_until=NULL,retry_at=0 WHERE id=? AND lease_id=?',path,next,next===BILINGUAL_STAGE?'complete':'pending','',file.id,lease);
+    const fallback=result.layoutFallback&&next===BILINGUAL_STAGE;
+    const saved=await run(env,'UPDATE upload_files SET result_path=?,ocr_stage=?,ocr_status=?,ocr_error=?,attempts=0,lease_id=NULL,lease_until=NULL,retry_at=0 WHERE id=? AND lease_id=?',path,fallback?'layout':next,fallback?'error':next===BILINGUAL_STAGE?'complete':'pending',fallback?'原图结构待核对，已保留正文与译文。':'',file.id,lease);
     if(!saved.meta.changes)await env.BUCKET.delete(path);
     else await run(env,'DELETE FROM request_limits WHERE key=?','ai-wait:'+file.id);
   }catch(error){
+    const visual=['review','layout',FORMAT_RECOVERY_STAGE].includes(file.ocr_stage);
+    if((visual||file.ocr_stage==='transcribe')&&(error.status===502||error.layoutIssue))await rememberCase(env,library,file,error);
     if(error.layoutIssue==='format'&&['layout','review'].includes(file.ocr_stage)){
       await run(env,`UPDATE upload_files SET ocr_stage=?,ocr_status='pending',ocr_error=?,attempts=0,
         retry_at=0,lease_id=NULL,lease_until=NULL WHERE id=? AND lease_id=?`,
@@ -362,6 +380,20 @@ export async function workOne(env,library,onlySession,{timeout=25000,fetcher}={}
       // A new cloud OCR pass replaces the draft only after it succeeds.
       await run(env,`UPDATE upload_files SET ocr_stage='transcribe',ocr_status='pending',
         ocr_error='',attempts=0,retry_at=0,lease_id=NULL,lease_until=NULL WHERE id=? AND lease_id=?`,file.id,lease);
+      await updateSessionState(env,file.session_id);
+      return {worked:true,parallelism};
+    }
+    // Failed visual verification must never erase the last usable transcript.
+    // The separate fallback flag prevents this draft from being certified bilingual.
+    if(visual&&prior?.text&&prior.paragraphs?.length&&error.status===502&&(file.attempts>=3||error.layoutIssue==='limit')){
+      const path=`results/${library}/${file.id}/${lease}.json`;
+      const draft={...prior,layoutFallback:true,layoutPasses:0};
+      delete draft.layoutPlan;delete draft.boxReviewBlocks;delete draft.boxNeedsRebuild;delete draft.structureRechecked;
+      await writeObject(env,path,draft);
+      const translate=draft.paragraphs.some(needsChineseTranslation);
+      const saved=await run(env,`UPDATE upload_files SET result_path=?,ocr_stage=?,ocr_status=?,ocr_error=?,attempts=0,
+        retry_at=0,lease_id=NULL,lease_until=NULL WHERE id=? AND lease_id=?`,path,translate?'translate':'layout',translate?'pending':'error','原图结构待核对，已保留正文。',file.id,lease);
+      if(!saved.meta.changes)await env.BUCKET.delete(path);
       await updateSessionState(env,file.session_id);
       return {worked:true,parallelism};
     }

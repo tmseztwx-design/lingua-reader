@@ -415,7 +415,7 @@ async function uploadAll() {
       await transport.prepare(manifestOf(queue,sources));
       const transfers=queue.concat(sources);
       await runUploadPool(transfers,async(item,index,onProgress)=>{
-        await transport.upload(await loadFile(item),index<total?index:index-total,onProgress,{role:index<total?'page':'original',clientId:item.id,checkpoint:{url:item.resumeUrl,save:async url=>{item.resumeUrl=url;await persist();}}});
+        await transport.upload(await loadFile(item),index<total?index:index-total,onProgress,{role:index<total?'page':'original',clientId:item.id,textLayer:item.textLayer,checkpoint:{url:item.resumeUrl,save:async url=>{item.resumeUrl=url;await persist();}}});
       },{concurrency:2,onChange:item=>{
         updateItem(item);const summary=uploadSummary(transfers);
         progress.style.width=summary.percent+'%';

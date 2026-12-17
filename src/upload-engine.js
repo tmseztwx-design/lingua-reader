@@ -145,7 +145,7 @@ export async function uploadCloudFile(call, token, file, order, onProgress, opti
   if (signed.alreadyUploaded) { onProgress?.(100); return; }
   await transferSigned(signed, file, onProgress, options.checkpoint);
   // If register's response was lost, retry registration, not the file transfer.
-  await retry(() => call('scribe-mobile-upload', {action: 'register', token, fileId: signed.fileId, role: body.role}));
+  await retry(() => call('scribe-mobile-upload', {action: 'register', token, fileId: signed.fileId, role: body.role,...(signed.protocol==='scribe-r2-multipart-v1'&&options.textLayer?.length?{textLayer:options.textLayer}:{})}));
 }
 
 export function uploadSummary(items) {

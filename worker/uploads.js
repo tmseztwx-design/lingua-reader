@@ -128,6 +128,15 @@ export async function uploadAction(env,body,origin){
   if(body.action==='register'){
     const file=await first(env,'SELECT * FROM upload_files WHERE id=? AND session_id=?',String(body.fileId||''),session.id);if(!file)fail('未找到文件。',404);
     const object=await env.BUCKET.head(file.storage_path);if(!object||object.size!==file.size)fail('原件尚未完整送达，请重试。',409);
+    const lines=body.textLayer;
+    if(!file.uploaded_at&&file.role==='page'&&file.mime.startsWith('image/')&&Array.isArray(lines)&&lines.length&&lines.length<=500&&
+       lines.every(line=>typeof line==='string')&&lines.join(' ').length<=50000&&/[a-z]{2}/i.test(lines.join(' '))){
+      const paragraphs=lines.map(line=>({text:line.trim(),translation:''})).filter(block=>block.text);
+      const path='results/'+session.library_id+'/'+file.id+'/'+id()+'.json';
+      await writeObject(env,path,{text:paragraphs.map(p=>p.text).join('\n\n'),paragraphs,source:'pdf-text'});
+      const saved=await run(env,"UPDATE upload_files SET uploaded_at=?,result_path=?,ocr_stage='review' WHERE id=? AND uploaded_at IS NULL AND result_path IS NULL",now(),path,file.id);
+      if(!saved.meta.changes)await env.BUCKET.delete(path);
+    }
     await run(env,'UPDATE upload_files SET uploaded_at=COALESCE(uploaded_at,?) WHERE id=?',now(),file.id);return {ok:true,fileId:file.id};
   }
   if(body.action==='complete'){
