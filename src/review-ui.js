@@ -1,3 +1,4 @@
+import {createPassage,learnedWords} from './passage-ui.js';
 import {validCard,meaningOf,scopeCards,scheduleOf,migrateSchedules,reviewStats,dailyStats,buildQueue,scheduleRating,intervalLabel,isCorrectAnswer,clozeContext,dayKey} from './review-scheduler.js';
 
 const STATE='scribe-local-v1',SESSION='scribe-review-session-v1';
@@ -36,6 +37,15 @@ export function installReview(){
   });
   const when=time=>new Date(time).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
   const button=(action,label,classes='review-btn',extra='')=>'<button type="button" class="'+classes+'" data-review-action="'+action+'" '+extra+'>'+label+'</button>';
+  const passage=createPassage({
+    root,esc,button,library,cards:()=>materialCards(read()),source:card=>source(read(),card),
+    shell:()=>header(read()),isOpen:()=>screen==='passage',scrollStage
+  });
+  function openPassage(fromRound=false){
+    cancelSpeech();notice='';error='';screen='passage';
+    const ids=fromRound?new Set(session.results.map(item=>item.cardId)):null;
+    passage.open(fromRound?'all':options.book,ids);scrollStage('.vocab-tabs');
+  }
   function writeState(state){
     try{localStorage.setItem(STATE,JSON.stringify(state));return true;}
     catch{error='本机存储未能保存，本次没有推进复习。请释放空间后重试。';return false;}
@@ -69,8 +79,8 @@ export function installReview(){
     const resumable=session&&(session.queue.length||session.waiting.length),ready=screen==='home'&&buildQueue(materialCards(state),options).length;
     const mainAction=resumable?'resume':ready||!stats.total?'start':'practice',mainLabel=resumable?'继续本轮 →':ready?'开始学习 →':stats.total?'随心练习 →':'去书库收词 →';
     return '<div class="review-heading"><div><div class="eyebrow">VOCABULARY</div><h1>我的生词本</h1><p>从原文里收词，按记忆进度复习。</p></div><div class="review-heading-actions">'+(screen==='home'?button(mainAction,mainLabel,'review-btn primary'):'')+button('theme',root.classList.contains('review-dark')?'☀ 日间':'☾ 夜间','review-btn quiet','aria-pressed="'+root.classList.contains('review-dark')+'"')+'</div></div>'+
-      (['home','collection'].includes(screen)?'<nav class="vocab-tabs" aria-label="生词本功能">'+
-        [['home','学习计划'],['collection','词卡清单']].map(([key,name])=>button(key,name,'','aria-pressed="'+(screen===key)+'"')).join('')+'</nav>':'')+
+      (['home','collection','passage'].includes(screen)?'<nav class="vocab-tabs" aria-label="生词本功能">'+
+        [['home','学习计划'],['collection','词卡清单'],['passage','阅读复习']].map(([key,name])=>button(key,name,'','aria-pressed="'+(screen===key)+'"')).join('')+'</nav>':'')+
       (screen==='home'?statsHTML(stats):'')+
       '<div class="review-notice" role="status" '+(!notice?'hidden':'')+'>'+esc(notice)+'</div><div class="review-error" role="alert" '+(!error?'hidden':'')+'>'+esc(error)+'</div>';
   }
@@ -222,8 +232,9 @@ export function installReview(){
   function renderEnd(){
     cancelSpeech();const state=read(),{stats}=snapshot(state),first=new Map();for(const result of session.results)if(!first.has(result.cardId))first.set(result.cardId,result);
     const total=first.size,remembered=[...first.values()].filter(result=>result.rating!=='again').length,waiting=session.waiting.length;
+    const hasWords=!session.options.practice&&learnedWords(materialCards(state),{round:new Set(first.keys())}).length;
     const nextAt=waiting?Math.min(...session.waiting.map(item=>item.at)):null;
-    root.innerHTML=header(state,stats)+'<article class="review-paper review-complete"><div class="review-complete-icon">'+(waiting?'◷':'✓')+'</div><div class="eyebrow">'+(waiting?'LET IT SETTLE':'A LITTLE, EVERY DAY')+'</div><h2>'+(waiting?'这一轮先到这里，让记忆沉淀一下。':'完成这一小轮，做得很扎实。')+'</h2><p>'+(waiting?'还有 '+waiting+' 张进入短时巩固，最早可在 '+esc(when(nextAt))+' 继续。未到时间不会假装它们已经到期。':'已经评价的词卡各自保存了进度。未到期的内容，不会强制从头重复。')+'</p><div class="review-summary-numbers"><div><b>'+total+'</b><span>张已回忆</span></div><div><b>'+remembered+' / '+total+'</b><span>首轮自评记住</span></div><div><b>'+session.skipped.length+'</b><span>本轮跳过</span></div></div><div class="review-home-actions">'+button('home','返回学习计划','review-btn primary')+(waiting?button('check-wait','检查巩固队列','review-btn'):button('start','再开始一轮','review-btn'))+button('undo','↶ 撤销上次评价','review-btn quiet',!undo?'disabled':'')+'</div><p class="review-micro">'+(session.options.practice?'本轮是随心练习，未改变到期日或正式复习记录。':'“自评记住”基于你的首次评价，不等同于客观记忆准确率。')+'</p></article>';
+    root.innerHTML=header(state,stats)+'<article class="review-paper review-complete"><div class="review-complete-icon">'+(waiting?'◷':'✓')+'</div><div class="eyebrow">'+(waiting?'LET IT SETTLE':'A LITTLE, EVERY DAY')+'</div><h2>'+(waiting?'这一轮先到这里，让记忆沉淀一下。':'完成这一小轮，做得很扎实。')+'</h2><p>'+(waiting?'还有 '+waiting+' 张进入短时巩固，最早可在 '+esc(when(nextAt))+' 继续。未到时间不会假装它们已经到期。':'已经评价的词卡各自保存了进度。未到期的内容，不会强制从头重复。')+'</p><div class="review-summary-numbers"><div><b>'+total+'</b><span>张已回忆</span></div><div><b>'+remembered+' / '+total+'</b><span>首轮自评记住</span></div><div><b>'+session.skipped.length+'</b><span>本轮跳过</span></div></div><div class="review-home-actions">'+(hasWords?button('round-passage','用本轮生词读文章 →','review-btn primary'):'')+button('home','返回学习计划','review-btn')+(waiting?button('check-wait','检查巩固队列','review-btn'):button('start','再开始一轮','review-btn'))+button('undo','↶ 撤销上次评价','review-btn quiet',!undo?'disabled':'')+'</div><p class="review-micro">'+(session.options.practice?'本轮是随心练习，未改变到期日或正式复习记录。':'“自评记住”基于你的首次评价，不等同于客观记忆准确率。')+'</p></article>';
   }
   function updateDashboard(){
     const cards=materialCards(read()),budget=Math.max(0,Number(options?.newPerDay??10)-dailyStats(cards).introduced);
@@ -236,6 +247,7 @@ export function installReview(){
   function refresh(){
     if(session&&session.library!==library()){session=null;undo=null;notice='学习空间已切换，本轮已暂停。';renderHome();return;}
     if(screen==='home')renderHome();
+    else if(screen==='passage')passage.refresh();
     else if(screen==='collection'){if(!root.querySelector('input:focus'))renderCollection();}
     else if(screen==='study'){
       const card=(read().cards||[]).find(item=>item.id===currentId);
@@ -255,7 +267,10 @@ export function installReview(){
     const gradeButton=event.target.closest('[data-review-rating]');if(gradeButton){grade(gradeButton.dataset.reviewRating);return;}
     const target=event.target.closest('[data-review-action]');if(!target||target.disabled)return;
     const action=target.dataset.reviewAction;
-    if(action==='collection'){renderCollection();scrollStage('.review-heading');}
+    if(action==='passage'||action==='round-passage')openPassage(action==='round-passage');
+    else if(action==='passage-plan')renderHome();
+    else if(action.startsWith('passage-'))passage.handle(action.slice(8),target);
+    else if(action==='collection'){renderCollection();scrollStage('.review-heading');}
     else if(action==='more'){visible+=30;renderRows();}
     else if(action==='original')window.dispatchEvent(new CustomEvent('scribe-open-card',{detail:{cardId:target.dataset.id}}));
     else if(action==='start')start();else if(action==='practice')start(true);else if(action==='resume'){notice='';error='';next();}
@@ -302,7 +317,7 @@ export function installReview(){
   setInterval(()=>{if(!active())return;if(screen==='waiting'&&session.waiting.some(item=>item.at<=Date.now()))next();else if(screen==='study')refresh();},15_000);
   hydrate();try{root.classList.toggle('review-dark',localStorage.getItem('scribe-review-theme')==='dark');}catch{}
   renderHome();
-  window.addEventListener('scribe-cards-updated',()=>{if(active()&&['home','collection'].includes(screen))refresh();});
+  window.addEventListener('scribe-cards-updated',()=>{if(active()&&['home','collection','passage'].includes(screen))refresh();});
   window.__scribeReview={refresh,openCollection(){
     options.book='all';options.kind='all';search='';status='all';visible=30;notice='';error='';
     cancelSpeech();screen='collection';navigate('review');renderCollection();

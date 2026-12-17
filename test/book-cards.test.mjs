@@ -6,7 +6,7 @@ import {localEntries,applyEntries} from '../src/sync-state.js';
 import {mergeBackup,readBackupPayload} from '../src/restore-backup.js';
 
 const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
-const reviewCode=(await Promise.all(['review-scheduler.js','review-ui.js'].map(name=>readFile(new URL('../src/'+name,import.meta.url),'utf8')))).map(code=>code.replace(/^import[^\n]*\n/gm,'').replace(/^export\s+/gm,'')).join('\n');
+import {reviewBundle as reviewCode} from './review-bundle.mjs';
 const tick=()=>new Promise(resolve=>setTimeout(resolve,10));
 function book(id,title,text){return {id,title,author:'Test',category:'Test',status:'reading',color:'new',pages:1,progress:0,lastPage:0,sourcePages:[{id:id+'-page',order:1,name:'page.png',type:'image/png',url:'https://example.test/page.png',text,paragraphs:[{text,translation:'测试译文。'}]}]};}
 function workspace(docs,cards=[]){return {docs,cards,deletedDocs:[],activeDocId:docs[0]?.id,minutes:0,reviewed:0,filter:'all',tab:'all',kind:'all',settings:{auto:true,timer:false,glossary:''}};}

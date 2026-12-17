@@ -6,7 +6,7 @@
 // 依次执行页面中 type="scribe/boot" 的脚本 → 解析 window.__scribeBoot，云端模块随后接管。
 (function () {
   'use strict';
-  var KEYS = ['scribe-local-v1', 'scribe-sync-pending', 'scribe-sync-meta-v1', 'scribe-sync-conflicts', 'scribe-last-workspace', 'scribe-word-cache-v1', 'scribe-activity-v1', 'scribe-review-session-v1'];
+  var KEYS = ['scribe-local-v1', 'scribe-sync-pending', 'scribe-sync-meta-v1', 'scribe-sync-conflicts', 'scribe-last-workspace', 'scribe-word-cache-v1', 'scribe-activity-v1', 'scribe-review-session-v1', 'scribe-passages-v1'];
   var ACCOUNT_KEYS=['scribe-library-key','scribe-cloud-links','scribe-upload-channel','scribe-beta-session'];
   var scope='',scopedNames=function(){return scope?KEYS.concat(ACCOUNT_KEYS):KEYS;};
   var diskKey=function(name){return scope?'account:'+scope+':'+name:name;};

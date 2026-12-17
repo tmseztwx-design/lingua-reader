@@ -1,3 +1,4 @@
+import {generatePassage} from './review-passage.js';
 import {LEGACY_LAYOUT_FORMAT_ERROR,layoutFormatError,parseLayoutJson} from './layout-json.js';
 import {MAX_AI_LANES,plannedLanes,lanesAfterCooldown} from '../src/queue-parallelism.js';
 import {qwenChatOptions} from './ai-model-selection.js';
@@ -399,6 +400,11 @@ export async function checkAIConnection(env,account,{fetcher}={}){
 
 export async function studyAction(env,account,body,{fetcher}={}){
   const library=account.library_id;
+  if(body.action==='passage'){
+    return generatePassage(body,prompt=>requestAI(env,library,prompt,[],{
+      fetcher,timeout:25000,maxOutputTokens:2400,isolated:true
+    }));
+  }
   if(body.action==='translate'){
     const file=await first(env,`SELECT f.* FROM upload_files f JOIN upload_sessions s ON s.id=f.session_id WHERE f.id=? AND s.library_id=? AND s.deleted_at IS NULL`,String(body.fileId||''),library);if(!file)fail('未找到这一页。',404);
     if(file.ocr_status!=='complete'&&file.ocr_status!=='error')fail('此页仍在审校或翻译，完成后可阅读译文。',409);

@@ -1,6 +1,5 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
 import {JSDOM} from 'jsdom';
 import {MINUTE,DAY,dayKey,scheduleOf,migrateSchedules,buildQueue,scheduleRating,intervalLabel,reviewStats,dailyStats,isCorrectAnswer,clozeContext} from '../src/review-scheduler.js';
 import {localEntries,applyEntries} from '../src/sync-state.js';
@@ -63,7 +62,7 @@ test('review logs are bounded, but daily counts survive log truncation and cloud
   assert.deepEqual(mergeBackup({docs:[],cards:[]},readBackupPayload(state)).state.cards[0].review,value.review);
 });
 
-const uiCode=(await Promise.all(['review-scheduler.js','review-ui.js'].map(name=>readFile(new URL('../src/'+name,import.meta.url),'utf8')))).map(code=>code.replace(/^import[^\n]*\n/gm,'').replace(/^export\s+/gm,'')).join('\n');
+import {reviewBundle as uiCode} from './review-bundle.mjs';
 function boot(cards,extra={}){
   const dom=new JSDOM('<!doctype html><nav class="nav"><button data-view="library">书库</button><button data-view="knowledge">知识库</button></nav><section class="view active" id="review"></section><input id="outside">',{url:'https://scribe.test',runScripts:'outside-only'}),w=dom.window;
   let now=extra.now||NOW;w.Date.now=()=>now;w.structuredClone=structuredClone;w.setInterval=()=>0;
@@ -171,4 +170,72 @@ test('the collection finds missing definitions and a manual repair makes the car
   const form=root.querySelector('[data-definition]');form.elements.definition.value='能动性';form.requestSubmit();
   assert.equal(read().cards[0].translation,'能动性');
   click('home');click('start');click('reveal');assert.equal(root.querySelector('#answerMeaning').textContent,'能动性');
+});
+
+const article={title:'A day at the library',paragraphs:['Knowledge comes from asking questions. Our class visited the library to find an answer. By the end of the day our knowledge had grown.']};
+const tickPassage=()=>new Promise(resolve=>setTimeout(resolve,10));
+test('only formally reviewed words enter the article and it preserves the schedule',async t=>{
+  const {dom,w,root,click,read,rating}=boot([card('a'),card('b')]);t.after(()=>dom.window.close());
+  click('passage');assert.equal(root.querySelector('[data-pick=size]'),null);
+  click('home');click('start');click('reveal');rating('good');click('skip');
+  const before=read();click('round-passage');
+  assert.equal(root.querySelector('[data-pick=size]').value,'1');
+  let payload;
+  w.__scribeCloud={callFunction:async(name,body)=>{payload=body;return article;}};
+  click('passage-generate');await tickPassage();
+  assert.equal(payload.targets.length,1);assert.equal(payload.targets[0].word,'knowledge');
+  assert.doesNotMatch(JSON.stringify(payload),/Keep this note|grows through experience/);
+  assert.equal(root.querySelectorAll('.passage-word').length,2);
+  click('passage-lookup');assert.match(root.querySelector('.passage-gloss').textContent,/知识/);
+  assert.deepEqual(read(),before);
+  click('passage-back');click('passage-original');assert.match(root.querySelector('.passage-body').textContent,/grows through experience/);
+});
+test('cancel, invalid responses, and stale requests never publish a different selection',async t=>{
+  const {dom,w,root,click}=boot([card('a',{review:scheduleRating(card('a'),'easy',NOW)})]);t.after(()=>dom.window.close());
+  let finish;
+  w.__scribeCloud={callFunction:()=>new Promise(resolve=>{finish=resolve;})};
+  click('passage');click('passage-generate');click('passage-cancel');finish(article);await tickPassage();
+  assert.equal(root.querySelector('.passage-body'),null);
+  click('passage-generate');finish({title:'Invalid',paragraphs:['<script>knowledge</script>']});await tickPassage();
+  assert.match(root.textContent,/覆盖全部/);assert.equal(root.querySelector('script'),null);
+  click('passage-generate');w.localStorage.setItem('scribe-library-key','different');finish(article);await tickPassage();
+  assert.equal(root.querySelector('.passage-body'),null);
+});
+test('article self-test masks all occurrences and saves weak words without changing formal grades',async t=>{
+  const reviewed=card('a',{review:scheduleRating(card('a'),'easy',NOW)});
+  const {dom,w,root,click,read}=boot([reviewed]);t.after(()=>dom.window.close());
+  const original=read();
+  w.__scribeCloud={callFunction:async()=>article};
+  click('passage');click('passage-generate');await tickPassage();click('passage-quiz');
+  assert.doesNotMatch(root.querySelector('.passage-body').textContent,/knowledge/i);
+  click('passage-lookup');click('passage-again');
+  assert.match(root.textContent,/再练 1 词/);assert.deepEqual(read(),original);
+  const saved=w.localStorage.getItem('scribe-passages-v1');
+  const other=boot([reviewed],{library:'different'});t.after(()=>other.dom.window.close());
+  other.w.localStorage.setItem('scribe-passages-v1',saved);other.click('passage');
+  assert.equal(other.root.querySelector('.passage-recent'),null);
+  const loaded=boot([reviewed]);t.after(()=>loaded.dom.window.close());
+  loaded.w.localStorage.setItem('scribe-passages-v1',saved);
+  loaded.click('passage');loaded.click('passage-reopen');loaded.click('passage-weak');
+  loaded.click('passage-lookup');loaded.click('passage-known');
+  assert.match(loaded.root.textContent,/0 个词还要练/);assert.deepEqual(loaded.read(),original);
+  loaded.click('passage-back');loaded.click('passage-delete');
+  assert.equal(loaded.root.querySelector('.passage-recent'),null);
+});
+test('word count, priority, manual swaps, book scope and CEFR settings reach the request',async t=>{
+  const make=(id,term,rating='easy',extra={})=>card(id,{term,review:scheduleRating(card(id),rating,NOW),...extra});
+  const a=make('a','knowledge'),b=make('b','claim','again'),duplicate=make('c','Claim','easy',{documentId:'book-b',documentTitle:'Book B'});
+  const {dom,w,root,click}=boot([a,b,duplicate,make('d','verb','easy',{type:'phrase'}),card('new')]);t.after(()=>dom.window.close());
+  let request;
+  w.__scribeCloud={callFunction:async(_,payload)=>{request=payload;return article;}};
+  const change=(name,value)=>{
+    const select=root.querySelector('[data-pick="'+name+'"]');
+    select.value=value;select.dispatchEvent(new w.Event('change',{bubbles:true}));
+  };
+  click('passage');assert.equal(root.querySelector('[data-pick=size]').value,'2');
+  change('book','book-b');assert.equal(root.querySelector('[data-pick=size]').value,'1');
+  change('book','all');change('size','1');assert.match(root.querySelector('.passage-chips').textContent,/claim/);
+  click('passage-edit');change('swap','1');change('level','C2');change('topic','校园故事');
+  click('passage-generate');await tickPassage();
+  assert.equal(request.level,'C2');assert.equal(request.topic,'校园故事');assert.equal(request.targets.length,1);assert.equal(request.targets[0].word,'knowledge');
 });

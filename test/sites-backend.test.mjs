@@ -927,3 +927,26 @@ test('persistent browser sessions survive worker replacement, renew, migrate and
   f.env.DB.raw.prepare('UPDATE account_sessions SET expires_at=?').run(Date.now()-1);
   assert.equal((await f.req('/api/scribe-accounts',{action:'me',browserSession:true},{cookie:migrated.headers.get('set-cookie').split(';')[0]})).status,401);
 });
+
+test('review articles use the configured model and retry missing terms once',async t=>{
+  const f=fixture(t);await owner(f);f.env.OPENAI_API_KEY='test-only';
+  const account=f.env.DB.raw.prepare('SELECT * FROM accounts').get();
+  const body={action:'passage',level:'B1',topic:'校园故事',targets:[{word:'art',meaning:'艺术',note:'private'},{word:'claim',meaning:'主张'}]};
+  const sample={title:'Art in the park',paragraphs:['The students made a bold claim about the old park. Their partial plan was to bring more visitors there this summer.']};
+  let calls=0;
+  const fetcher=async(_,options)=>{
+    assert.equal(JSON.parse(options.body).model,(await readAISettings(f.env)).studyModel);
+    assert.match(options.body,/B1/);assert.match(options.body,/校园故事/);assert.doesNotMatch(options.body,/private/);
+    return Response.json({status:'completed',output_text:JSON.stringify(sample).replace('partial',calls++===0?'partial':'art')});
+  };
+  const story=await studyAction(f.env,account,body,{fetcher});
+  assert.equal(calls,2);assert.match(story.paragraphs[0],/art plan/);
+  for(const invalid of [{level:'C4'},{topic:'unknown'},{targets:[]},{targets:Array(21).fill(body.targets[0])},{targets:[body.targets[0],{word:'Art',meaning:'重复'}]}]){
+    await assert.rejects(studyAction(f.env,account,{...body,...invalid},{fetcher}),/检查生词/);
+  }
+  assert.equal(calls,2);
+  await assert.rejects(studyAction(f.env,account,body,{fetcher:async()=>{
+    calls++;return Response.json({status:'completed',output_text:JSON.stringify(sample)});
+  }}),/完整性检查/);
+  assert.equal(calls,4);
+});
