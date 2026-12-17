@@ -91,7 +91,12 @@ async function readingImage(file){
   try{
     const ratio=Math.min(1,3600/Math.max(bitmap.width,bitmap.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(bitmap.width*ratio));canvas.height=Math.max(1,Math.round(bitmap.height*ratio));
     const context=canvas.getContext('2d');context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);context.drawImage(bitmap,0,0,canvas.width,canvas.height);
-    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',0.94));
+    let blob;
+    for(const quality of [.94,.86,.78,.68]){
+      blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',quality));
+      if(blob&&blob.size<=8*1024**2)break;
+    }
+    canvas.width=canvas.height=0;
     if(!blob||blob.size>8*1024**2)throw new Error(`${file.name} 无法在保留清晰度的同时适配识别，请先分成较小的页面。`);
     return new File([blob],file.name.replace(/\.[^.]+$/,'').slice(0,130)+'-阅读页.jpg',{type:'image/jpeg',lastModified:file.lastModified});
   }finally{bitmap.close();}
@@ -110,7 +115,7 @@ export async function prepareSelection(files, {existing = 0, onProgress, explode
       if(/[\\/:*?"<>|\u0000-\u001f]/.test(file.name)||file.name.length>140)throw new Error(`${file.name.slice(0,40)}：请缩短文件名并去掉特殊符号后重试。`);
       if(/\.(heic|heif)$/i.test(file.name))throw new Error(`${file.name} 是 HEIC 原图，云端暂不能识别；请从相册分享为 JPEG，或使用拍照上传。未提交本次选择。`);
       if (!pdf) {
-        if (file.size > MAX_OBJECT_BYTES) throw new Error(`${file.name} 超过当前云存储的 50 MB 单文件上限，请先拆分。`);
+        if (file.size > MAX_OBJECT_BYTES) throw new Error(`${file.name} 超过当前云存储的 100 MiB 单文件上限，请先拆分。`);
         if(/\.(jpe?g|png)$/i.test(file.name)&&file.size>6*1024**2){
           // Keep exact full-resolution bytes separately; only the OCR/reader copy
           // is resized, so a large phone photo cannot exceed Worker memory limits.

@@ -1,6 +1,6 @@
 // Shared by desktop and mobile. File order is an immutable index, never completion time.
 export const MAX_PAGES = 2000;
-export const MAX_OBJECT_BYTES = 50 * 1024 * 1024;
+export const MAX_OBJECT_BYTES = 100 * 1024 * 1024;
 export const SOURCE_PART_BYTES = 32 * 1024 * 1024;
 const CHUNK = 6 * 1024 * 1024; // Supabase TUS requires 6 MiB chunks.
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));

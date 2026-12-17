@@ -364,3 +364,16 @@ test('desktop restores the cloud receipt instead of the locked queue if upload c
     assert.equal(w.document.querySelector('.computer-queue-tools').hidden,true);
   }finally{dom.window.close();}
 });
+
+test('Sites accepts exactly 100 MiB per object and supports larger multipart PDF originals',async()=>{
+  const {validateManifest}=await import('../worker/uploads.js');
+  const limit=100*1024**2;
+  assert.equal(uploadEngine.MAX_OBJECT_BYTES,limit);
+  const files=[{name:'page.png',clientId:crypto.randomUUID(),size:limit}];
+  assert.doesNotThrow(()=>validateManifest({files,originals:[]}));
+  files[0].size++;assert.throws(()=>validateManifest({files,originals:[]}),/100 MiB/);
+  const sourceId=crypto.randomUUID(),piece=uploadEngine.SOURCE_PART_BYTES;
+  files[0].size=20000;
+  const originals=Array.from({length:4},(_,part)=>({name:part+'.pdf',sourceId,originalName:'large.pdf',part,parts:4,originalSize:4*piece,size:piece}));
+  assert.ok(4*piece>limit);assert.doesNotThrow(()=>validateManifest({files,originals}));
+});

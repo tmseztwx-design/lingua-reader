@@ -75,7 +75,7 @@ export async function libraryAction(env,account,body){
   const library=account.library_id;
   if(body.action==='create')fail('本站不开放注册，请由管理员创建账号。',403);
   if(body.action==='validate')return {libraryId:library};
-  if(body.action==='capabilities')return {uploadVersion:3,maxPages:2000,maxObjectBytes:50*1024**2,maxBatchBytes:5*1024**3,storage:'sites-r2',database:'sites-d1'};
+  if(body.action==='capabilities')return {uploadVersion:3,maxPages:2000,maxObjectBytes:100*1024**2,maxBatchBytes:5*1024**3,storage:'sites-r2',database:'sites-d1'};
   if(body.action==='sessions')return {sessions:await rows(env,'SELECT id,token,created_at,completed_at,ocr_status,file_count FROM upload_sessions WHERE library_id=? AND deleted_at IS NULL ORDER BY created_at DESC',library)};
   if(['trash','restore'].includes(body.action)){
     const sessionId=String(body.sessionId||''),entryId='cloud-'+sessionId;

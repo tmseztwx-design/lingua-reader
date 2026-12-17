@@ -5,10 +5,10 @@ import {BILINGUAL_STAGE,requeueLegacyReview,updateSessionState} from './ai.js';
 import {id,now,randomToken,hash,query,first,rows,run,fail,readObject,writeObject,capability,verifyCapability,bytesLimited,json,pageTitle} from './common.js';
 import {currentAccount} from './accounts.js';
 import {signedFile,writeEntry} from './library.js';
-const PART=8*1024**2,MAX_FILE=50*1024**2,MAX_PAGES=2000;
+const PART=8*1024**2,MAX_FILE=100*1024**2,MAX_PAGES=2000;
 const ext=name=>String(name).toLowerCase().match(/\.[a-z0-9]+$/)?.[0]||'';
 const safeMime=name=>({'.pdf':'application/pdf','.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','.jpg':'image/jpeg','.jpeg':'image/jpeg','.png':'image/png','.txt':'text/plain; charset=utf-8'}[ext(name)]||'application/octet-stream');
-function validFile(file){if(!file||typeof file.name!=='string'||file.name.length>160||/[\\/:*?"<>|\x00-\x1f]/.test(file.name)||!['.pdf','.docx','.jpg','.jpeg','.png','.txt'].includes(ext(file.name)))fail('文件名或格式不支持，请使用 PDF、DOCX、JPG、PNG 或 TXT。');if(!Number.isSafeInteger(file.size)||file.size<=0||file.size>MAX_FILE)fail('单个传输对象须在 1 字节至 50 MiB 之间。',413);}
+function validFile(file){if(!file||typeof file.name!=='string'||file.name.length>160||/[\\/:*?"<>|\x00-\x1f]/.test(file.name)||!['.pdf','.docx','.jpg','.jpeg','.png','.txt'].includes(ext(file.name)))fail('文件名或格式不支持，请使用 PDF、DOCX、JPG、PNG 或 TXT。');if(!Number.isSafeInteger(file.size)||file.size<=0||file.size>MAX_FILE)fail('单个传输对象须在 1 字节至 100 MiB 之间。',413);}
 export function validateManifest(manifest){
   if(!manifest||!Array.isArray(manifest.files)||!Array.isArray(manifest.originals)||!manifest.files.length||manifest.files.length>MAX_PAGES||manifest.originals.length>MAX_PAGES)fail('单批支持 1–2000 页。');
   let total=0;const clients=new Set(),sources=new Map();
